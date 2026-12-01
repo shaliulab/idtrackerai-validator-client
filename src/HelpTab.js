@@ -462,6 +462,14 @@ export default function HelpTab() {
               Every change is saved at once (<code>leg_annotations.db</code>, next to the PE annotations), with your user name.
             </li>
             <li>
+              <b>Sorting the table:</b> click (or tap) a column name to sort the events by it: numbers by value (durations,
+              seconds immobile, the tip score, p), ZT by time, text alphabetically (FlyHostel2 before FlyHostel10); click again to
+              reverse, a third time, or on <b>#</b>, to go back to the selection's own order (the arrow shows the sorted column;
+              <b>#</b> keeps each event's place in the selection). Empty cells always come last. ← / →, <i>prev</i> / <i>next</i>,
+              <i>next unreviewed</i> and <i>next after verdict</i> follow the rows as shown. Saving a verdict does not move rows
+              while you review (sort again to take it into account). The browser remembers the sort.
+            </li>
+            <li>
               <b>Model:</b> when the leg-kick classifier's predictions are there (<code>model/gui_predictions.csv</code> of the
               detector's folder), the row under the verdict shows its calls on the event: <i>rejection</i> (the event is a middle-leg
               movement, from p_middle), <i>touch</i> (the moving leg touches the other fly, from p_touch; only for rejections) and{' '}

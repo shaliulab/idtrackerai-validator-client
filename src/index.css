@@ -1200,6 +1200,11 @@ button.ov-sheet.ov-sheet-error { border-color: var(--danger); color: var(--dange
 .leg-chip { display: inline-block; padding: 1px 6px; border-radius: 4px; color: #000; font-size: 12px; }
 .leg-export { font-size: 13px; color: var(--accent); text-decoration: none; }
 .leg-unclean { color: var(--subtext); font-style: italic; }
+.leg-sortable { cursor: pointer; user-select: none; white-space: nowrap; -webkit-tap-highlight-color: transparent; }
+@media (hover: hover) { .leg-sortable:hover { color: var(--text); text-decoration: underline dotted; } }
+.leg-sortable.on { color: var(--accent); }
+.leg-sort-arrow { font-size: 0.85em; }
+@media (pointer: coarse) { .pe-table th.leg-sortable { padding-top: 10px; padding-bottom: 10px; } }
 .leg-model { margin-top: 6px; font-size: 13px; }
 .leg-model small { color: var(--subtext); }
 .leg-call { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px; }

@@ -100,6 +100,59 @@ const stored = (key, initial) => {
   try { const v = localStorage.getItem(key); return v == null ? initial : JSON.parse(v); } catch { return initial; }
 };
 const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* ignore */ } };
+// ── Sorting the events table ──
+// A click on a column header sorts the rows by it (again: reversed, a third time or a click on '#': back to the selection's own
+// order, the server's). Numbers numerically (on the raw values: '2.9 s' by 2.9, '0.82 / 19%' by 0.82, ZT by time), text
+// case-insensitively in natural order (FlyHostel2 < FlyHostel10); empty values last in both directions; ties keep the selection's
+// order. prev / next / next unreviewed and the advance after a verdict follow the order shown. Kept in fh-legs-sort.
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const num = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
+const text = (v) => (v == null || v === '' ? null : String(v));
+const nearText = (e) => (e.near == null ? null : e.near ? (e.partner ? `fly ${e.partner.split('__').pop()}` : 'yes') : 'no');
+// the model column, ascending: events not reviewed yet by p_middle (shown only with 'show model before review'), then reviewed ones
+// with nothing compared (·), all agreeing (✓), disagreeing (✗) by how many calls disagree
+const modelValue = (e, visible) => {
+  if (!e.prediction || !visible) return null;
+  if (!e.verdict) return e.prediction.p_middle == null ? null : e.prediction.p_middle - 2;
+  const c = e.compare || {};
+  if (c.disagree?.length) return c.disagree.length + 1;
+  return ['rejection', 'touch', 'side'].some((k) => c[k] != null) ? 1 : 0;
+};
+// id -> [kind, value of an event (vis = the model's calls may show on it)]
+const SORT_COLUMNS = {
+  fly: ['text', (e) => text(e.fly)],
+  zt: ['num', (e) => num(e.start)],
+  dur: ['num', (e) => num(e.end - e.start)],
+  leg: ['text', (e) => text(LEG_NAME[e.leg] || e.leg)],
+  strokes: ['num', (e) => num(e.strokes)],
+  amplitude: ['num', (e) => num(e.amplitude)],
+  front_hind: ['num', (e) => num(e.front_strokes)],
+  tip: ['num', (e) => num(e.tip_score)],
+  p: ['num', (e, vis) => (vis ? num(e.p_middle) : null)],
+  near: ['text', nearText],
+  immobile: ['num', (e) => num(e.immobile_s)],
+  verdict: ['text', (e) => text(VERDICTS.find((v) => v.id === e.verdict)?.label)],
+  leg_seen: ['text', (e) => text(e.which_leg)],
+  touches: ['text', (e) => text(TOUCHES.find((tc) => tc.id === e.touches)?.label)],
+  partner: ['text', (e) => text(e.touched_by_partner)],
+  model: ['num', modelValue],
+  notes: ['text', (e) => text(e.notes?.trim())],
+};
+// indices of `events` in the order shown
+function sortOrder(events, sort, visible) {
+  const idx = events.map((_, i) => i);
+  const col = sort && SORT_COLUMNS[sort.key];
+  if (!col) return idx;
+  const [kind, get] = col;
+  const vals = events.map((e) => get(e, visible(e)));
+  const cmp = kind === 'num' ? (a, b) => a - b : (a, b) => collator.compare(a, b);
+  return idx.sort((i, j) => {
+    const a = vals[i], b = vals[j];
+    if (a == null || b == null) return (a == null) - (b == null) || i - j;   // empty last, whatever the direction
+    return sort.dir * cmp(a, b) || i - j;
+  });
+}
+
 const typing = (e) => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName) || e.target?.isContentEditable;
 
 
@@ -277,6 +330,8 @@ export default function LegValidator({ active }) {
   const [showOthers, setShowOthers] = useState(() => stored('fh-legs-others', true));
   const [showPred, setShowPred] = useState(() => stored('fh-legs-show-pred', false));   // the model's calls before a review
   const [disagree, setDisagree] = useState(() => stored('fh-legs-disagree', 'any'));
+  const [sort, setSort] = useState(() => stored('fh-legs-sort', null));   // {key, dir} or null = the selection's order
+  useEffect(() => store('fh-legs-sort', sort), [sort]);
   useEffect(() => store('fh-legs-show-pred', showPred), [showPred]);
   useEffect(() => store('fh-legs-disagree', disagree), [disagree]);
   useEffect(() => store('fh-legs-source', source), [source]);
@@ -315,6 +370,44 @@ export default function LegValidator({ active }) {
   const event = events[idx] || null;
   // the model's calls show on reviewed events; on the others only when asked (blind labelling)
   const predVisible = (e) => Boolean(e && (e.verdict || showPred));
+
+  // order of the table (indices of events). A sort by a hidden column (blind, no predictions, one fly) falls back to the
+  // selection's order. The order is made when the sort, the queue or what is shown changes, not on every review: a verdict saved
+  // while sorted by verdict does not move the row away from under the reviewer (clicking the header again sorts anew).
+  const shownSort = (sort && SORT_COLUMNS[sort.key]
+    && !(blind && ['leg', 'strokes', 'amplitude', 'front_hind', 'tip', 'p', 'near'].includes(sort.key))
+    && !(sort.key === 'fly' && source !== 'sample')
+    && !(sort.key === 'model' && !predInfo?.available)) ? sort : null;
+  const queueSig = useMemo(() => events.map(keyOf).join('\n'), [events]);
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
+  const sortKey = shownSort ? `${shownSort.key}:${shownSort.dir}` : '';
+  const order = useMemo(
+    () => sortOrder(eventsRef.current, shownSort, (e) => Boolean(e.verdict || showPred)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [queueSig, sortKey, showPred],
+  );
+  const pos = useMemo(() => order.indexOf(idx), [order, idx]);   // place of the open event in the table
+  const clickColumn = (key) => {
+    if (key == null) { setSort(null); return; }                   // '#': the selection's order
+    if (!shownSort || shownSort.key !== key) setSort({ key, dir: 1 });
+    else if (shownSort.dir === 1) setSort({ key, dir: -1 });
+    else setSort(null);
+  };
+  const sortTh = (key, label, title, attrs = {}) => {
+    const on = key == null ? !shownSort : shownSort?.key === key;
+    const arrow = key == null ? (on ? '' : ' ↺') : on ? (shownSort.dir > 0 ? ' ▲' : ' ▼') : '';
+    return (
+      <th key={key || '#'} className={`leg-sortable${on && key != null ? ' on' : ''}`} onClick={() => clickColumn(key)}
+          aria-sort={on && key != null ? (shownSort.dir > 0 ? 'ascending' : 'descending') : 'none'} data-leg-sort={key || '#'}
+          title={key == null
+            ? (shownSort ? "Back to the selection's own order" : "The selection's own order")
+            : `${title ? `${title}. ` : ''}Sort by this column (click again: reverse, a third time: the selection's order)`}
+          {...attrs}>
+        {label}<span className="leg-sort-arrow">{arrow}</span>
+      </th>
+    );
+  };
   const nReviewed = useMemo(() => events.filter((e) => e.verdict).length, [events]);
 
   // ── flies with detector output ──
@@ -330,6 +423,10 @@ export default function LegValidator({ active }) {
   useEffect(() => { if (active && !info) loadFlies(); }, [active, info, loadFlies]);
 
   // ── the queue ──
+  const sortRef = useRef(null);
+  sortRef.current = shownSort;
+  const showPredRef = useRef(showPred);
+  showPredRef.current = showPred;
   const loadEvents = useCallback(async () => {
     setLoading(true); setError(null);
     api.get(`${API}/predictions`).then(({ data }) => setPredInfo(unwrap(data))).catch(() => setPredInfo(null));
@@ -340,7 +437,9 @@ export default function LegValidator({ active }) {
       const rows = unwrap(data);
       setEvents(rows);
       // continue where the review stopped: the first event without a verdict
-      setIdx(Math.max(0, rows.findIndex((r) => !r.verdict)));
+      // continue where the review stopped: the first event without a verdict, in the order shown
+      const first = sortOrder(rows, sortRef.current, (r) => Boolean(r.verdict || showPredRef.current)).find((i) => !rows[i].verdict);
+      setIdx(first ?? 0);
     } catch (e) {
       setEvents([]); setError(e.response?.data?.error || e.message);
     } finally {
@@ -465,20 +564,26 @@ export default function LegValidator({ active }) {
     }
   }, [loadFlies]);
 
-  const go = useCallback((i) => setIdx(Math.max(0, Math.min(events.length - 1, i))), [events.length]);
+  // p = a place in the table (order), not an index of events
+  const go = useCallback((p) => {
+    if (!order.length) return;
+    setIdx(order[Math.max(0, Math.min(order.length - 1, p))]);
+  }, [order]);
   const nextUnreviewed = useCallback((dir = 1) => {
-    for (let k = 1; k <= events.length; k++) {
-      const i = (idx + dir * k + events.length) % events.length;
+    const n = order.length;
+    for (let k = 1; k <= n; k++) {
+      const i = order[(pos + dir * k + n * k) % n];
       if (!events[i].verdict) { setIdx(i); return; }
     }
-  }, [events, idx]);
+  }, [events, order, pos]);
 
   const setVerdict = useCallback((verdict) => {
     if (!event) return;
     const same = event.verdict === verdict;
     save(event, { verdict: same ? null : verdict });
-    if (!same && advance && idx < events.length - 1) setTimeout(() => setIdx((i) => Math.min(events.length - 1, i + 1)), 150);
-  }, [event, save, advance, idx, events.length]);
+    const next = order[pos + 1];
+    if (!same && advance && pos >= 0 && next != null) setTimeout(() => setIdx(next), 150);
+  }, [event, save, advance, order, pos]);
   const setWhichLeg = useCallback((leg) => {
     if (event) save(event, { which_leg: event.which_leg === leg ? null : leg });
   }, [event, save]);
@@ -505,8 +610,8 @@ export default function LegValidator({ active }) {
       if (e.key === '0' || e.key === 'Backspace' || e.key === 'Delete') {
         e.preventDefault(); if (event) save(event, { verdict: null, which_leg: null, touches: null, touched_by_partner: null, notes: '' }); return;
       }
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); go(idx + 1); return; }
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); go(idx - 1); return; }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); go(pos + 1); return; }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); go(pos - 1); return; }
       if (e.key === 'n') { e.preventDefault(); nextUnreviewed(1); return; }
       if (e.key === 'N') { e.preventDefault(); nextUnreviewed(-1); return; }
       if (e.key === 'Enter') { e.preventDefault(); startLoop(); return; }
@@ -518,12 +623,12 @@ export default function LegValidator({ active }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [active, event, idx, go, nextUnreviewed, setVerdict, setWhichLeg, setTouches, setPartner, save, startLoop]);
+  }, [active, event, pos, go, nextUnreviewed, setVerdict, setWhichLeg, setTouches, setPartner, save, startLoop]);
 
   // keep the selected row in view
   useEffect(() => {
     tableRef.current?.querySelector('tr.selected')?.scrollIntoView({ block: 'nearest' });
-  }, [idx]);
+  }, [idx, order]);
 
   // ── layout ──
   const [layoutEl, setLayoutEl] = useState(null);
@@ -567,7 +672,7 @@ export default function LegValidator({ active }) {
           Leg movements
           <span className="spacer" />
           <div className="readout" style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>
-            <span><b>{events.length ? idx + 1 : 0}</b> / {events.length}</span>
+            <span title={shownSort ? 'place in the sorted table' : undefined}><b>{events.length ? pos + 1 : 0}</b> / {events.length}</span>
             <span>reviewed <b>{nReviewed}</b> / {events.length}</span>
           </div>
         </div>
@@ -605,8 +710,8 @@ export default function LegValidator({ active }) {
               )}
             </span>
             <span className="pe-group">
-              <button disabled={idx === 0} onClick={() => go(idx - 1)}>← prev</button>
-              <button disabled={idx >= events.length - 1} onClick={() => go(idx + 1)}>next →</button>
+              <button disabled={pos <= 0} onClick={() => go(pos - 1)} title="previous row of the table (←)">← prev</button>
+              <button disabled={pos >= events.length - 1} onClick={() => go(pos + 1)} title="next row of the table (→)">next →</button>
               <button onClick={() => nextUnreviewed(1)} title="next event without a verdict (n)">next unreviewed ⏭</button>
             </span>
           </div>
@@ -754,25 +859,28 @@ export default function LegValidator({ active }) {
           <table className="pe-table">
             <thead>
               <tr>
-                <th>#</th>
-                {source === 'sample' && <th>fly</th>}
-                <th>ZT</th>
-                <th>dur</th>
-                {!blind && <><th>leg</th><th>strokes</th><th>amplitude</th><th>front / hind</th><th title="median score of the tip / fraction of its path in single-frame jumps">tip score / jumps</th>
-                  <th title="classifier: probability of a real middle-leg movement">p</th><th title="during a contact with another fly or in the 10 s after">near</th></>}
-                <th>immobile</th>
-                <th>verdict</th>
-                <th>leg seen</th>
-                <th>touches</th>
-                <th title="the other fly touches the focal fly">touched by partner</th>
-                {predInfo?.available && <th title="the classifier's calls against the review: ✓ all agree, ✗ the calls that disagree (· nothing compared); before a review p_middle, only with 'show model before review'">model</th>}
-                <th>notes</th>
+                {sortTh(null, '#')}
+                {source === 'sample' && sortTh('fly', 'fly')}
+                {sortTh('zt', 'ZT')}
+                {sortTh('dur', 'dur')}
+                {!blind && <>{sortTh('leg', 'leg')}{sortTh('strokes', 'strokes')}{sortTh('amplitude', 'amplitude')}
+                  {sortTh('front_hind', 'front / hind', 'by the front legs\' strokes')}
+                  {sortTh('tip', 'tip score / jumps', 'median score of the tip / fraction of its path in single-frame jumps; sorted by the score')}
+                  {sortTh('p', 'p', 'classifier: probability of a real middle-leg movement')}
+                  {sortTh('near', 'near', 'during a contact with another fly or in the 10 s after')}</>}
+                {sortTh('immobile', 'immobile')}
+                {sortTh('verdict', 'verdict')}
+                {sortTh('leg_seen', 'leg seen')}
+                {sortTh('touches', 'touches')}
+                {sortTh('partner', 'touched by partner', 'the other fly touches the focal fly')}
+                {predInfo?.available && sortTh('model', 'model', "the classifier's calls against the review: ✓ all agree, ✗ the calls that disagree (· nothing compared); before a review p_middle, only with 'show model before review'; sorted: unreviewed by p, then ·, ✓, ✗ (most disagreeing calls last)")}
+                {sortTh('notes', 'notes')}
               </tr>
             </thead>
             <tbody>
-              {events.map((e, i) => (
-                <tr key={keyOf(e)} className={i === idx ? 'selected' : undefined} onClick={() => setIdx(i)}>
-                  <td>{i + 1}</td>
+              {order.map((i) => events[i]).filter(Boolean).map((e, p) => (
+                <tr key={keyOf(e)} className={order[p] === idx ? 'selected' : undefined} onClick={() => setIdx(order[p])}>
+                  <td>{order[p] + 1}</td>
                   {source === 'sample' && <td>{e.fly}</td>}
                   <td>{formatZT(e.start)}</td>
                   <td>{(e.end - e.start).toFixed(1)} s</td>
