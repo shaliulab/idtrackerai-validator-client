@@ -461,6 +461,19 @@ export default function HelpTab() {
               notes.
               Every change is saved at once (<code>leg_annotations.db</code>, next to the PE annotations), with your user name.
             </li>
+            <li>
+              <b>Model:</b> when the leg-kick classifier's predictions are there (<code>model/gui_predictions.csv</code> of the
+              detector's folder), the row under the verdict shows its calls on the event: <i>rejection</i> (the event is a middle-leg
+              movement, from p_middle), <i>touch</i> (the moving leg touches the other fly, from p_touch; only for rejections) and{' '}
+              <i>side</i>, each with ✓ when your review agrees, ✗ when it does not, · when there is nothing to compare (verdict{' '}
+              <i>unsure</i> or none; touch only for a <i>middle legs</i> verdict, with touches yes / graze = touch, no = no touch;
+              side against <i>which leg</i>). <i>in-sample</i>: the model was trained on this event, so a disagreement means
+              less. On events without a verdict the calls stay hidden, so they do not steer you; <i>show model before review</i>{' '}
+              shows them anyway. Two selections use them: <i>disagreements with the model</i> (reviewed events where a call
+              disagrees, filter by call, the model's most confident first: to check your label or find where it is wrong) and{' '}
+              <i>difficult for the model</i> (p_middle near its threshold, or a rejection with p_touch near its threshold; sampled
+              with the seed as the other selections).
+            </li>
           </ul>
         </Section>
 

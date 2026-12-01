@@ -1200,6 +1200,27 @@ button.ov-sheet.ov-sheet-error { border-color: var(--danger); color: var(--dange
 .leg-chip { display: inline-block; padding: 1px 6px; border-radius: 4px; color: #000; font-size: 12px; }
 .leg-export { font-size: 13px; color: var(--accent); text-decoration: none; }
 .leg-unclean { color: var(--subtext); font-style: italic; }
+.leg-model { margin-top: 6px; font-size: 13px; }
+.leg-model small { color: var(--subtext); }
+.leg-call { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px; }
+.leg-call.bad { border-color: #D55E00; background: color-mix(in srgb, #D55E00 12%, transparent); }
+.leg-mark { font-weight: bold; color: var(--subtext); }
+.leg-mark.ok { color: #009E73; }
+.leg-mark.bad { color: #D55E00; }
+.leg-insample { font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px dashed var(--border-strong); color: var(--subtext); }
+.leg-model-note { color: var(--subtext); font-size: 12px; }
+.leg-model-p { color: var(--subtext); }
+@media (max-width: 760px) {
+  .leg-media { flex-direction: column; height: auto !important; }
+  .leg-video { max-width: 100%; width: 100% !important; aspect-ratio: 16 / 9; height: auto !important; }
+  .leg-trace-col { min-height: 220px; }
+  .leg-event-line { white-space: normal; }
+  /* the page scrolls instead of squeezing the cards into the window's height */
+  .leg-layout { height: auto !important; }
+  .leg-layout > .card { flex-shrink: 0; }
+  .leg-layout > .pe-bouts { max-height: 70vh; }
+  .leg-layout .pe-group { flex-wrap: wrap; }
+}
 
 /* Annotate tab: validation queue (ValidationQueue.js) */
 .vq-header { cursor: pointer; user-select: none; }

@@ -9,6 +9,13 @@
 // others; for those a review also says whether the moving leg touches the other fly (keys t / g / o / x) and, separately, whether
 // the other fly touches the focal fly (touched by partner, keys p / Shift+P).
 //
+// The leg-kick classifier's calls (model/gui_predictions.csv, /api/legs/predictions; optional): rejection (p_middle), touch
+// (p_touch) and side, each with ✓ / ✗ against the saved review (the server compares: leg_validation.compare_predictions, and
+// answers every save with the new marks). Blind labelling: on events without a verdict the calls stay hidden unless "show model
+// before review" (fh-legs-show-pred) is ticked; so does the movements' p of those events. Selections "disagreements with the model"
+// (reviewed events, the model's most confident first, filter any / rejection / touch / side: fh-legs-disagree) and "difficult for
+// the model" (sampled with the seed as the other selections).
+//
 // Colours: Okabe-Ito, and every leg also has its own line type (left middle solid, right middle dashed, front dotted, hind dash-dot).
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -57,7 +64,17 @@ const SELECTIONS = [
   { id: 'movements', label: 'counted movements (classifier), all' },
   { id: 'movements_near', label: 'counted movements, near another fly' },
   { id: 'movements_away', label: 'counted movements, away from other flies' },
+  { id: 'disagreements', label: 'disagreements with the model (reviewed, most confident first)', model: true },
+  { id: 'difficult', label: 'difficult for the model (unsure calls)', model: true },
 ];
+// which call of the model disagrees with the review (selection "disagreements")
+const DISAGREE = [
+  { id: 'any', label: 'any call' },
+  { id: 'rejection', label: 'rejection' },
+  { id: 'touch', label: 'touch' },
+  { id: 'side', label: 'side' },
+];
+const fmtP = (p) => (p == null ? '—' : p.toFixed(2));
 // leg -> colour and dash (Okabe-Ito + line types)
 const LEG_STYLE = {
   mL: { color: '#0072B2', dash: null, width: 2, label: 'middle left' },
@@ -195,6 +212,53 @@ function Legend({ showOthers }) {
   );
 }
 
+// ── The classifier's calls on the event, ✓ / ✗ against the saved review ──
+function ModelCalls({ event, info, visible, onShow }) {
+  if (!info) return null;
+  if (!info.available) {
+    return <span className="leg-model-note">{info.error ? `model: ${info.error}` : 'model: no predictions file'}</span>;
+  }
+  if (!event) return null;
+  const p = event.prediction;
+  if (!p) return <span className="leg-model-note">model: no prediction for this event</span>;
+  if (!visible) {
+    return (
+      <span className="leg-model-note" data-leg-model="hidden">
+        model's calls hidden until the event has a verdict{' '}
+        <button onClick={onShow} title="show the model's calls on events without a verdict too">show</button>
+      </span>
+    );
+  }
+  const c = event.compare || {};
+  const mark = (v, kind) => {
+    if (v == null) return <span className="leg-mark" title={`${kind}: not compared (no review of it)`}>·</span>;
+    return v
+      ? <span className="leg-mark ok" title={`${kind}: the review agrees`}>✓</span>
+      : <span className="leg-mark bad" title={`${kind}: the review disagrees`}>✗</span>;
+  };
+  const yesNo = (v) => (v == null ? '—' : v ? 'yes' : 'no');
+  return (
+    <>
+      <span className={`leg-call${c.rejection === false ? ' bad' : ''}`} data-leg-call="rejection"
+            title={`rejection (verdict middle) when p_middle ≥ ${p.middle_threshold}`}>
+        rejection <b>{yesNo(p.rejection_call)}</b> <small>p {fmtP(p.p_middle)}</small> {mark(c.rejection, 'rejection')}
+      </span>
+      <span className={`leg-call${c.touch === false ? ' bad' : ''}`} data-leg-call="touch"
+            title={`the moving leg touches the other fly when p_touch ≥ ${p.touch_threshold} (only called for rejections); compared with touches yes / graze vs no, when the verdict is middle`}>
+        touch <b>{yesNo(p.touch_call)}</b> <small>p {fmtP(p.p_touch)}</small> {mark(c.touch, 'touch')}
+      </span>
+      <span className={`leg-call${c.side === false ? ' bad' : ''}`} data-leg-call="side" title="side of the moving leg, against which leg">
+        side <b>{p.side_call || '—'}</b> {mark(c.side, 'side')}
+      </span>
+      {c.in_sample && (
+        <span className="leg-insample" title="the model was trained on this event (oof 0, reviewed before the predictions were written): a disagreement here means less than on an out-of-fold prediction">
+          in-sample
+        </span>
+      )}
+    </>
+  );
+}
+
 
 export default function LegValidator({ active }) {
   const [flies, setFlies] = useState([]);
@@ -211,6 +275,10 @@ export default function LegValidator({ active }) {
   const [advance, setAdvance] = useState(() => stored('fh-legs-advance', true));
   const [blind, setBlind] = useState(() => stored('fh-legs-blind', false));
   const [showOthers, setShowOthers] = useState(() => stored('fh-legs-others', true));
+  const [showPred, setShowPred] = useState(() => stored('fh-legs-show-pred', false));   // the model's calls before a review
+  const [disagree, setDisagree] = useState(() => stored('fh-legs-disagree', 'any'));
+  useEffect(() => store('fh-legs-show-pred', showPred), [showPred]);
+  useEffect(() => store('fh-legs-disagree', disagree), [disagree]);
   useEffect(() => store('fh-legs-source', source), [source]);
   useEffect(() => store('fh-legs-which', which), [which]);
   useEffect(() => store('fh-legs-sample', sampleN), [sampleN]);
@@ -236,6 +304,7 @@ export default function LegValidator({ active }) {
   const [playT, setPlayT] = useState(null);
   const [notesDraft, setNotesDraft] = useState('');
   const [aspect, setAspect] = useState(16 / 9);     // of the movie (width / height), once loaded
+  const [predInfo, setPredInfo] = useState(null);   // /api/legs/predictions
 
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
@@ -244,6 +313,8 @@ export default function LegValidator({ active }) {
   const tableRef = useRef(null);
 
   const event = events[idx] || null;
+  // the model's calls show on reviewed events; on the others only when asked (blind labelling)
+  const predVisible = (e) => Boolean(e && (e.verdict || showPred));
   const nReviewed = useMemo(() => events.filter((e) => e.verdict).length, [events]);
 
   // ── flies with detector output ──
@@ -261,8 +332,10 @@ export default function LegValidator({ active }) {
   // ── the queue ──
   const loadEvents = useCallback(async () => {
     setLoading(true); setError(null);
+    api.get(`${API}/predictions`).then(({ data }) => setPredInfo(unwrap(data))).catch(() => setPredInfo(null));
     try {
       const params = source === 'sample' ? { sample: sampleN, seed, which } : { fly: source, which };
+      if (which === 'disagreements') params.disagree = disagree;
       const { data } = await api.get(`${API}/events`, { params });
       const rows = unwrap(data);
       setEvents(rows);
@@ -273,7 +346,7 @@ export default function LegValidator({ active }) {
     } finally {
       setLoading(false);
     }
-  }, [source, sampleN, seed, which]);
+  }, [source, sampleN, seed, which, disagree]);
   useEffect(() => { if (active) loadEvents(); }, [active, loadEvents]);
 
   // ── trace of the event ──
@@ -375,11 +448,16 @@ export default function LegValidator({ active }) {
     const next = { ...e, ...changes };
     setEvents((list) => list.map((x) => (keyOf(x) === keyOf(e) ? next : x)));
     try {
-      await api.post(`${API}/annotate`, {
+      const { data } = await api.post(`${API}/annotate`, {
         fly: e.fly, event: e.event, start: e.start, end: e.end, leg: e.leg,
         verdict: next.verdict, which_leg: next.which_leg, touches: next.touches,
         touched_by_partner: next.touched_by_partner, notes: next.notes,
       });
+      // the model's marks against the review just saved (the server compares)
+      const answer = unwrap(data);
+      if (answer && 'compare' in answer) {
+        setEvents((list) => list.map((x) => (keyOf(x) === keyOf(e) ? { ...x, compare: answer.compare } : x)));
+      }
       if (Boolean(next.verdict) !== Boolean(e.verdict)) loadFlies();   // reviewed counts of the fly list
     } catch (err) {
       setEvents((list) => list.map((x) => (keyOf(x) === keyOf(e) ? e : x)));
@@ -453,6 +531,15 @@ export default function LegValidator({ active }) {
   const mediaH = layoutH ? Math.max(240, Math.min(440, Math.round(layoutH * 0.45))) : 360;
   const videoW = Math.round((mediaH - 16) * aspect);
 
+  const modelCell = (e) => {
+    if (!e.prediction || !predVisible(e)) return '';
+    if (!e.verdict) return <span className="leg-model-p">p {fmtP(e.prediction.p_middle)}</span>;
+    const c = e.compare || {};
+    const compared = ['rejection', 'touch', 'side'].filter((k) => c[k] != null);
+    const insample = c.in_sample ? <span className="leg-insample" title="in-sample prediction">in</span> : null;
+    if (c.disagree?.length) return <span className="leg-mark bad">✗ {c.disagree.join(', ')} {insample}</span>;
+    return compared.length ? <span className="leg-mark ok">✓ {insample}</span> : <span className="leg-mark">·</span>;
+  };
   const flyLabel = (f) => `${f.fly} · ${f.events} events (${f.immobile} immobile) · ${f.reviewed} reviewed${f.has_movie ? '' : ' · no movie'}`;
   const verdictButton = (v, i, e, small) => {
     const on = e.verdict === v.id;
@@ -501,9 +588,21 @@ export default function LegValidator({ active }) {
               </span>
             )}
             <span className="pe-group">
-              <select value={which} onChange={(e) => setWhich(e.target.value)}>
-                {SELECTIONS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+              <select value={which} onChange={(e) => setWhich(e.target.value)} data-leg-selection>
+                {SELECTIONS.map((s) => (
+                  <option key={s.id} value={s.id} disabled={s.model && predInfo && !predInfo.available}>
+                    {s.label}{s.model && predInfo && !predInfo.available ? ' (no predictions file)' : ''}
+                  </option>
+                ))}
               </select>
+              {which === 'disagreements' && (
+                <label title="which call of the model disagrees with the review">
+                  disagreeing
+                  <select value={disagree} onChange={(e) => setDisagree(e.target.value)} data-leg-disagree>
+                    {DISAGREE.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                  </select>
+                </label>
+              )}
             </span>
             <span className="pe-group">
               <button disabled={idx === 0} onClick={() => go(idx - 1)}>← prev</button>
@@ -540,6 +639,9 @@ export default function LegValidator({ active }) {
               <label title="hide what the detector found (trace, leg, strokes) to judge from the movie only">
                 <input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /> hide detector's call
               </label>
+              <label title="show the classifier's calls on events without a verdict too (off: they show once the event has a verdict)">
+                <input type="checkbox" checked={showPred} onChange={(e) => setShowPred(e.target.checked)} data-leg-show-pred /> show model before review
+              </label>
             </span>
             <span className="spacer" style={{ flex: 1 }} />
             <a href={apiUrl(`${API}/export`)} className="leg-export" title={info ? `reviews in ${info.database}` : undefined}>⤓ reviews (csv)</a>
@@ -563,7 +665,7 @@ export default function LegValidator({ active }) {
               {!blind && <> · {LEG_NAME[event.leg] || event.leg} · {event.strokes} strokes
                 {event.alone ? ' · middle legs alone' : ` · front ${event.front_strokes}, hind ${event.hind_strokes} strokes`}</>}
               {' '}· immobile {event.immobile_s != null ? `${Math.round(event.immobile_s)} s` : '—'} before
-              {!blind && event.p_middle != null && <> · classifier p = {event.p_middle.toFixed(2)}{event.movement ? ' (counted)' : ''}</>}
+              {!blind && predVisible(event) && event.p_middle != null && <> · classifier p = {event.p_middle.toFixed(2)}{event.movement ? ' (counted)' : ''}</>}
               {!blind && event.near != null && (event.near
                 ? <> · <b>near {event.partner ? `fly ${event.partner.split('__').pop()}` : 'another fly'}</b></>
                 : ' · away from other flies')}
@@ -633,6 +735,16 @@ export default function LegValidator({ active }) {
                      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
             </span>
           </div>
+          {predInfo && (
+            <div className="toolbar leg-model" data-leg-model-row>
+              <span className="pe-group" title={predInfo.available ? `${predInfo.path} (${predInfo.n} events, ${predInfo.mtime})` : predInfo.path}>
+                model{predInfo.model_versions?.length ? <small> {predInfo.model_versions.join(', ')}</small> : null}
+              </span>
+              <span className="pe-group">
+                <ModelCalls event={event} info={predInfo} visible={predVisible(event)} onShow={() => setShowPred(true)} />
+              </span>
+            </div>
+          )}
         </div>
       </section>
 
@@ -653,6 +765,7 @@ export default function LegValidator({ active }) {
                 <th>leg seen</th>
                 <th>touches</th>
                 <th title="the other fly touches the focal fly">touched by partner</th>
+                {predInfo?.available && <th title="the classifier's calls against the review: ✓ all agree, ✗ the calls that disagree (· nothing compared); before a review p_middle, only with 'show model before review'">model</th>}
                 <th>notes</th>
               </tr>
             </thead>
@@ -671,7 +784,7 @@ export default function LegValidator({ active }) {
                     <td className={e.clean === true || e.clean === 'True' ? undefined : 'leg-unclean'}>
                       {e.tip_score != null ? `${e.tip_score.toFixed(2)} / ${Math.round(100 * e.jump_fraction)}%` : '—'}
                     </td>
-                    <td>{e.p_middle != null ? e.p_middle.toFixed(2) : '—'}</td>
+                    <td>{!predVisible(e) ? '' : e.p_middle != null ? e.p_middle.toFixed(2) : '—'}</td>
                     <td>{e.near == null ? '—' : e.near ? (e.partner ? `fly ${e.partner.split('__').pop()}` : 'yes') : 'no'}</td>
                   </>}
                   <td>{e.immobile_s != null ? `${Math.round(e.immobile_s)} s` : '—'}</td>
@@ -685,6 +798,7 @@ export default function LegValidator({ active }) {
                   <td>{e.which_leg || ''}</td>
                   <td>{TOUCHES.find((tc) => tc.id === e.touches)?.label || ''}</td>
                   <td>{e.touched_by_partner || ''}</td>
+                  {predInfo?.available && <td>{modelCell(e)}</td>}
                   <td style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.notes}</td>
                 </tr>
               ))}
