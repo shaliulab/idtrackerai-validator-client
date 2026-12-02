@@ -1093,6 +1093,7 @@ button[data-action=next-uncertain] { white-space: nowrap; }
 .bx-skipped-list button.bx-skipped-on { outline: 2px solid var(--accent); outline-offset: -2px; }
 .bx-skipped-fly { white-space: nowrap; font-weight: 600; }
 .bx-skipped-why { flex: 1 1 200px; color: var(--subtext); }
+.bx-skipped-wait { flex-basis: 100%; font-weight: 600; }
 .bx-skipped-seen { color: var(--accent); font-weight: 600; white-space: nowrap; }
 .bx-view-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .bx-stage { flex: 1 1 0; min-height: 200px; overflow: hidden; }
