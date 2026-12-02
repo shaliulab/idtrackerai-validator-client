@@ -1645,6 +1645,59 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     go(target);
   }, [todoFlags, current, go, log]);
 
+  // Frames of the current scene whose continuity v2 proposal is uncertain (/api/annotate/uncertain: a crossing, a fly
+  // lost / reappeared, a merged blob, the number of detections changing…): marked in the strip, read again a moment
+  // after each save (the frames after a saved one follow from it)
+  const [uncertain, setUncertain] = useState({ k: null, frames: new Map() });    // frame -> [why]
+  const canUncertain = cont === 2 && !info?.bundle;
+  const uncertainParams = (s) => ({ ...proposalParams.current, start: s.start, length: s.length });
+  useEffect(() => {
+    if (!active || !canUncertain || !currentScene) { setUncertain((u) => (u.frames.size ? { k: null, frames: new Map() } : u)); return undefined; }
+    let live = true;
+    const s = currentScene;
+    const id = setTimeout(() => {
+      queue.current.then(() => (live ? api.get('/api/annotate/uncertain', { params: uncertainParams(s) }) : null))
+        .then((res) => { if (live && res) setUncertain({ k: s.k, frames: new Map(unwrap(res.data).frames) }); })
+        .catch(() => {});    // only marks: the jump says what is wrong
+    }, 700);
+    return () => { live = false; clearTimeout(id); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, canUncertain, currentScene?.k, currentScene?.start, info?.experiment, info?.annotated, cont, split]);
+  const marks = currentScene && uncertain.k === currentScene.k ? uncertain.frames : null;
+  const marksRef = useRef(null);
+  marksRef.current = marks;
+
+  // J: open the next frame of this scene whose proposal is uncertain. It only moves: the frames passed over are not
+  // saved. An edited frame is saved first, as whenever it is left (the proposals after it follow from it)
+  const jumping = useRef(false);
+  const nextUncertain = useCallback(async () => {
+    if (!canUncertain) {
+      say('info', info?.bundle ? 'Next uncertain: not available in a minimal bundle (it has no continuity proposals)' : 'Next uncertain: choose Proposal = Continuity v2 (v1 does not say where it is unsure)');
+      return;
+    }
+    const s = currentScene;
+    const fn = current;
+    if (!s || fn == null) { say('info', 'Next uncertain: open a scene first'); return; }
+    if (jumping.current) return;
+    jumping.current = true;
+    try {
+      let saved = '';
+      if (dirty && frame?.frame_number === fn) {
+        if (duplicates.length) { log('warning', `Frame ${fn}: local identity ${duplicates.join(', ')} is on two boxes. Fix it (or Ctrl+Z) before leaving the frame`); return; }
+        if (!await save(fn, boxes)) return;
+        saved = ` (your changes to frame ${fn} are saved)`;
+      }
+      await queue.current;
+      const found = unwrap((await api.get('/api/annotate/uncertain', { params: { ...uncertainParams(s), after: fn } })).data).frames;
+      if (currentRef.current !== fn) return;      // moved meanwhile
+      if (!found.length) { say('info', `No uncertain frame left in this scene after frame ${fn}${saved}`); return; }
+      const [next, why] = found[0];
+      if (goRef.current(next, s.k)) say('info', `Frame ${next}: ${why.join(' · ')}${next > fn + 1 ? ` (${next - fn - 1} frame${next === fn + 2 ? '' : 's'} passed over, not saved)` : ''}`);
+    } catch (err) {
+      say('error', `Next uncertain: ${errorOf(err)}`);
+    } finally { jumping.current = false; }
+  }, [canUncertain, info, currentScene, current, dirty, frame, duplicates, boxes, save, say, log]);
+
   // the frame ← / → would open from fn (across scenes, as stepFrame)
   const neighbour = useCallback((fn, d) => {
     const s = sceneOf(fn);
@@ -1692,6 +1745,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     };
     const flagsTodo = todoFlags.filter((f) => f !== current);
     const nextFlag = flagsTodo.find((f) => f > current);
+    const nextMark = marksRef.current && [...marksRef.current.keys()].find((f) => f > current && !annotated.has(f));    // J
     const prevFlag = [...flagsTodo].reverse().find((f) => f < current);
     const sc = sceneOf(current);
     const i = sc ? shownScenes.findIndex((x) => x.k === sc.k) : -1;
@@ -1702,9 +1756,9 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     const packed = packRef.current?.hasImage(current);
     const groups = packed
       ? [ahead.slice(0, 2), ...sceneStarts.map((g) => g.slice(0, 1)), ahead.slice(2, 10), ...sceneStarts, ahead.slice(10),
-        walk(-1, PREFETCH_BEHIND).reverse(), ...[nextFlag, prevFlag].filter((f) => f != null).map((f) => [f, f + 1, f + 2])]
+        walk(-1, PREFETCH_BEHIND).reverse(), ...[nextMark, nextFlag, prevFlag].filter((f) => f != null).map((f) => [f, f + 1, f + 2])]
       : [ahead.slice(0, 10), ...sceneStarts, ahead.slice(10), walk(-1, PREFETCH_BEHIND).reverse(),
-        ...[nextFlag, prevFlag].filter((f) => f != null).map((f) => [f, f + 1, f + 2])];
+        ...[nextMark, nextFlag, prevFlag].filter((f) => f != null).map((f) => [f, f + 1, f + 2])];
     const seen = new Set([current]);
     const plan = [];
     for (const g of groups) for (const fn of g) if (!seen.has(fn)) { seen.add(fn); plan.push(fn); }
@@ -1797,6 +1851,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     frame: (src, d) => stepFrame(d),
     scene: (src, d) => stepScene(d),
     flag: (src, d) => stepFlag(d),
+    uncertain: () => nextUncertain(),
   };
   const lastAction = useRef(null);                  // [name, args] of the last action done
   const [lastName, setLastName] = useState(null);
@@ -1813,7 +1868,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const ACTION_NAMES = {
     accept: 'Save & next', saveNow: 'Save all', copyAll: 'Copy previous', copyRegion: 'Copy previous in region', copyForward: 'Copy region forward',
     draw: 'New shape / track', hide: 'Hide track', remove: 'Delete box', proposal: 'Proposal', unsave: 'Unsave',
-    groupViewer: 'Open in Group viewer', label: 'Label', frame: 'Step frame', scene: 'Step scene', flag: 'Flagged frame',
+    groupViewer: 'Open in Group viewer', label: 'Label', frame: 'Step frame', scene: 'Step scene', flag: 'Flagged frame', uncertain: 'Next uncertain',
   };
   const lastTitle = lastName && lastAction.current
     ? `${ACTION_NAMES[lastName]}${lastAction.current[1].length ? ` ${lastAction.current[1].map((a) => (a === '' ? '?' : a)).join(' ')}` : ''}`
@@ -1877,6 +1932,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       else if (e.code === 'KeyD') { e.preventDefault(); k.act(e.shiftKey ? 'scene' : 'frame', 'key', -1); }
       else if (e.code === 'KeyF') { e.preventDefault(); k.act(e.shiftKey ? 'scene' : 'frame', 'key', 1); }
       else if (e.code === 'KeyG') k.act('flag', 'key', e.shiftKey ? -1 : 1);
+      // J: the next uncertain frame of the scene
+      else if (e.code === 'KeyJ' && !e.shiftKey) k.act('uncertain', 'key');
       else if (digitOf(e) != null) {
         // two digits typed quickly make one number (more than 9 flies)
         const key = String(digitOf(e));
@@ -2179,6 +2236,10 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             </button>
             <button onClick={() => act('flag', 'button', -1)} disabled={!todoFlags.length} title="Previous flagged frame not saved yet (Shift+G)">◀ ⚑</button>
             <button onClick={() => act('flag', 'button', 1)} disabled={!todoFlags.length} title="Next flagged frame not saved yet (G)">⚑ ▶</button>
+            <button onClick={() => act('uncertain', 'button')} data-action="next-uncertain" className={canUncertain ? undefined : 'bx-off'}
+                    title={canUncertain ? 'Open the next frame of this scene whose proposal is uncertain (J): a crossing, a fly lost or back, merged flies… Only moves: the frames passed over stay unsaved'
+                      : info?.bundle ? 'Not available in a minimal bundle' : 'Needs Proposal = Continuity v2'}>
+              Uncertain ▶{marks ? ` ${[...marks.keys()].filter((f) => f > current && !annotated.has(f)).length}` : ''}</button>
             <label className="field" title="A label you change is carried to the next frames of the scene, following the fly's idtrackerai fragment (until it ends or a frame you saved); those frames open with it and are saved when you leave them">
               <input type="checkbox" checked={carry} onChange={(e) => setCarry(e.target.checked)} />Carry labels
             </label>
@@ -2189,12 +2250,12 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
           </header>
           <div className="card-body bx-view-body">
             {currentScene && (
-              <div className="bx-strip" title="Frames of the scene: green = saved, purple = labels carried (not saved yet), yellow = flagged">
+              <div className="bx-strip" title="Frames of the scene: green = saved, purple = labels carried (not saved yet), yellow = flagged, orange = uncertain (J)">
                 {Array.from({ length: currentScene.length }, (_, i) => {
                   const fn = currentScene.start + i;
                   return (
-                    <span key={fn} className={`bx-cell${annotated.has(fn) ? ' bx-saved' : edits.current.has(fn) ? ' bx-carried' : flagged.has(fn) ? ' bx-flagged' : ''}${fn === current ? ' bx-current' : ''}`}
-                          onClick={() => go(fn)} title={`Frame ${fn}${annotated.has(fn) ? ' (saved)' : ''}`} />
+                    <span key={fn} className={`bx-cell${annotated.has(fn) ? ' bx-saved' : edits.current.has(fn) ? ' bx-carried' : flagged.has(fn) ? ' bx-flagged' : marks?.has(fn) ? ' bx-uncertain' : ''}${fn === current ? ' bx-current' : ''}`}
+                          onClick={() => go(fn)} title={`Frame ${fn}${annotated.has(fn) ? ' (saved)' : marks?.has(fn) ? `: ${marks.get(fn).join(' · ')}` : ''}`} />
                   );
                 })}
               </div>
@@ -2214,6 +2275,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
               <div className="bx-touchbar" role="toolbar" aria-label="Frame actions">
                 <button onClick={() => act('frame', 'button', -1)} title="Previous frame">◀</button>
                 <button onClick={() => act('frame', 'button', 1)} title="Next frame">▶</button>
+                <button onClick={() => act('uncertain', 'button')} data-action="next-uncertain-touch" className={canUncertain ? undefined : 'bx-off'}
+                        title="Next uncertain frame of this scene (nothing is saved)">Uncertain ▶</button>
                 <span className="bx-touchbar-labels">
                   {(info?.labels || []).map((l) => (
                     <button key={l} className={`bx-label${(selected != null ? boxes[selected]?.label === l : newLabel === l) ? ' bx-label-on' : ''}`}
@@ -2308,6 +2371,12 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
               </div>
             ))}
           </div>
+          {!frame?.saved && frame?.uncertain?.length > 0 && (
+            <div className="qc-pad bx-flags bx-why" data-annotate-why title="Why this frame's proposal is uncertain (J goes to the next such frame)">
+              <b>Uncertain</b>
+              {frame.uncertain.map((t, i) => <div key={i}>{t}</div>)}
+            </div>
+          )}
           {frame?.flags?.length > 0 && (
             <div className="qc-pad bx-flags">
               {frame.flags.map((t, i) => <div key={i}>⚑ {t}</div>)}
@@ -2345,7 +2414,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             <span className="bx-help-touch">Touch: tap a box to select it, drag it to move, drag its edges / corners to resize, drag outside the boxes to pan, two fingers to zoom; New shape then drag draws a box; the bar under the frame labels, deletes, undoes and saves. </span>
             N / Shift+N then drag: new shape (this frame) / new track (kept in the next frames until H hides it) · drag inside a box: move · drag its edges or corners: resize · drag outside the boxes: pan · 1–9 or Shift+1–9: label (Shift+0: 10, Ctrl+Shift+1…9: 11…19
             {nAnimals > 9 ? '; or two digits quickly' : ''}) · U: no label · Del: delete · Tab: next box · Enter: save &amp; next · Ctrl+S: save all ·
-            ←/→ or D/F: frame · Shift+←/→ or Shift+D/F: scene · G / Shift+G: next / previous flagged frame · P: copy the frame before inside the dashed region under the pointer · Shift+P: copy the whole frame before · C: copy the region forward N frames · .: repeat · Z / Shift+Z: zoom to the next region to look at / whole frame · M: full screen · Ctrl+Z undo · wheel zoom · right/middle drag or Shift+drag: pan · double click: reset zoom
+            ←/→ or D/F: frame · Shift+←/→ or Shift+D/F: scene · G / Shift+G: next / previous flagged frame · J: next uncertain frame of the scene (Continuity v2; saves nothing) · P: copy the frame before inside the dashed region under the pointer · Shift+P: copy the whole frame before · C: copy the region forward N frames · .: repeat · Z / Shift+Z: zoom to the next region to look at / whole frame · M: full screen · Ctrl+Z undo · wheel zoom · right/middle drag or Shift+drag: pan · double click: reset zoom
           </div>
         </section>
       </div>

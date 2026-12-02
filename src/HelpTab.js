@@ -60,6 +60,7 @@ const SHORTCUTS = [
     ['f65× on a box', 'One idtrackerai blob holds this fly and another (a crossing): its fragment is given to neither box, so labels you give here are not carried through it'],
     ['↳ on a box', 'Its label comes from a frame you saved where you gave it to the same idtrackerai fragment (in this chunk), not from this frame: the integration does the same. Leave it if it looks right'],
     [<><Key>G</Key> / <Key>Shift</Key>+<Key>G</Key></>, 'Next / previous frame flagged by the solver and not saved yet (also ◀ ⚑ / ⚑ ▶)'],
+    [<Key>J</Key>, 'Next uncertain frame of this scene (also Uncertain ▶): only opens it, the frames passed over are not saved. With Continuity v2'],
     [<><Key>Ctrl</Key>+<Key>Z</Key></>, 'Undo in this frame'],
   ]],
   ['Data collector', [
@@ -797,6 +798,19 @@ export default function HelpTab() {
             each frame starts from the one you saved before it, fixing a frame and pressing Enter carries the fix on. Fix what is wrong, then <Key>Enter</Key> saves the frame and opens the next one (<Key>Ctrl</Key>+<Key>S</Key>, <b>Save all</b>, stays here and saves this frame and every frame of each scene you opened in this session, as each would open: its proposal with the labels and tracks carried into it. Frames of scenes you never opened are left alone). Closing or reloading the page while something is not saved yet makes the browser ask first. The experiment picker is grayed out while saves are on their way, and loading another experiment with annotations not saved yet asks first (they would be dropped).
             Edits are also saved when you leave the frame; a proposal you did not touch is not. Saved frames turn green in the
             strip above the image and count as validated.
+          </p>
+          <p>
+            <b>Uncertain ▶</b> (<Key>J</Key>, with Continuity v2) opens the next frame of this scene where the proposal may be
+            wrong and says why: a crossing, a fly lost or back, two flies merged in one blob, a fly on a new idtrackerai
+            fragment, more or fewer detections than the frame before. These frames are orange in the strip and the number
+            on the button is how many are left ahead; with <b>Split merged flies</b> they are those of the split
+            proposals. It only moves: <b>the frames passed over are not saved</b>, so they do not count as validated and the
+            scene stays in To do. Integrate uses saved frames only: in the others a fly keeps the identity you gave to its
+            idtrackerai fragment in a saved frame of the chunk, else idtrackerai's own, and a fly that was not detected is not added. Where those matter,
+            save the frames (<Key>Enter</Key> one by one, or <b>Save all</b>, which saves every frame of the scenes you opened, the ones passed over
+            included). The frame that opens follows from the last frame saved before it, so a fix you save there goes on to
+            the next ones. Your changes to the open frame are saved before moving, as with ▶. When none is left
+            ahead it says so and stays in the scene.
           </p>
           <p>
             <b>Pre-download</b> (the card under the validation queue, ▸ / ▾ folds it) fetches every frame of the scenes into
