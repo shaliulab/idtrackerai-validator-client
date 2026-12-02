@@ -736,7 +736,8 @@ export default function HelpTab() {
             tracker did in it (closest flies, merged blobs, flies kept undetected…): on 12X experiments it left out of its
             training it marked 68 % of the scenes easy with the identities right in 99 % of them (the rules: 46 % and 96 %).
             With <b>Split merged flies</b> (below) the easy scenes are those of the split proposals: searched and scored on
-            their own, with a model of their own (70 % of the scenes, identities right in 99.6 %).
+            their own, with a model of their own (70 % of the scenes, identities right in 99.7 %). A scene where two split flies
+            may have swapped is never easy, by Rules or Learned.
             The header says which one the ◆ come from; the choice is kept in this browser.
             The top of the list says, in ZT, what the scene proposer <b>looked at</b> (the tracking data it read), where its
             scenes start and end, and what is <b>tracked</b> and <b>recorded</b>; it warns in red when chunks were tracked after
@@ -790,8 +791,12 @@ export default function HelpTab() {
             <b> Split merged flies</b> (next to it, with Continuity v2 only; off unless you tick it, kept in this browser) is
             for two touching flies detected as one blob. Without it, the proposal puts one fly on the whole blob and the other
             where it was last seen. With it, a blob much larger than the others ({'≥'} 1.6 times) next to where a fly was just
-            lost is cut in two boxes, one per fly, each on its side; both carry the yellow <b>!</b>: check that they are
-            not swapped. On the validated 12X experiments this halved the edits again. The blob's fragment goes with the box
+            lost is cut in two boxes, one per fly; both carry the yellow <b>!</b>. From frame to frame each fly gets the half that keeps
+            its path smooth, also when the pair turns. Where the paths are not smooth, or the other way round fits nearly as
+            well, the frame says so, e.g. <i>10 and 11 may have swapped after being split</i>: J stops there, it is the first
+            region of <b>Where to look</b>, and Accept easy does not save the scene. Compare the two flies with the frames
+            before and after, also after they part. <b>Save all</b> does save such a frame, like every other of the scenes
+            you opened. On the validated 12X experiments this halved the edits again. The blob's fragment goes with the box
             of the fly the tracker followed into it, so with <b>Carry labels</b> a label you change there reaches the next
             frames (the other box shows the fragment as <code>f65×</code>: it carries nothing). Frames, easy scenes,
             Accept easy and Pre-download all use the same choice. Since
@@ -801,7 +806,7 @@ export default function HelpTab() {
           </p>
           <p>
             <b>Uncertain ▶</b> (<Key>J</Key>, with Continuity v2) opens the next frame of this scene where the proposal may be
-            wrong and says why: a crossing, a fly lost or back, two flies merged in one blob, a fly on a new idtrackerai
+            wrong and says why: a crossing, a fly lost or back, two flies merged in one blob, two split flies that may have swapped, a fly on a new idtrackerai
             fragment, more or fewer detections than the frame before. These frames are orange in the strip and the number
             on the button is how many are left ahead; with <b>Split merged flies</b> they are those of the split
             proposals. It only moves: <b>the frames passed over are not saved</b>, so they do not count as validated and the

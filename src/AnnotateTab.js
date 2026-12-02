@@ -251,7 +251,7 @@ const FORWARD_MAX = 500;
 const BOX_AREA_PAD = 20;      // px around a box P / C use when the pointer is on a box outside every region      // frames "Copy region forward" writes at most
 const PROPAGATE_MAX = 1000;   // frames a label change is carried forward at most (within its scene)
 // Where to look in a frame: boxes and spots that may hide an identity problem, grouped into regions
-// [{x0, y0, x1, y1, reasons}] (most reasons first)
+// [{x0, y0, x1, y1, reasons, swap}] (possible swaps of split flies first, then most reasons first)
 const REGION_PAD = 40;        // px of the frame around each spot; spots closer than twice this join one region
 const MIN_FOCUS = 250;
 const REGION_OPEN = '#ff7a00';      // a region to look at
@@ -278,6 +278,18 @@ const findRegions = (boxes, fragments, frame, prevBoxes, duplicates) => {
       }
     });
   });
+  // flies of a split blob that may have changed places (the server's check, continuity v2 with "Split merged flies"):
+  // one spot around both, until the frame is saved
+  if (!frame?.saved) {
+    for (const s of frame?.swaps || []) {
+      const at = boxes.filter((b) => s.flies.includes(Number(b.label)));
+      if (at.length) {
+        add({ x0: Math.min(...at.map((b) => b.x0)), y0: Math.min(...at.map((b) => b.y0)),
+          x1: Math.max(...at.map((b) => b.x1)), y1: Math.max(...at.map((b) => b.y1)) }, s.why);
+        items[items.length - 1].swap = true;
+      }
+    }
+  }
   // a tracked fly with no box around it
   for (const m of frame?.machine || []) {
     if (!boxes.some((b) => inside(b, m.x, m.y))) add({ x0: m.x - 30, y0: m.y - 30, x1: m.x + 30, y1: m.y + 30 }, 'tracked fly without box');
@@ -296,13 +308,15 @@ const findRegions = (boxes, fragments, frame, prevBoxes, duplicates) => {
       const o = out.find((q) => overlaps(q, r));
       if (o) {
         o.x0 = Math.min(o.x0, r.x0); o.y0 = Math.min(o.y0, r.y0); o.x1 = Math.max(o.x1, r.x1); o.y1 = Math.max(o.y1, r.y1);
-        for (const t of r.reasons) if (!o.reasons.includes(t)) o.reasons.push(t);
+        const [lead, rest] = r.swap && !o.swap ? [r, o] : [o, r];     // a possible swap is read first
+        o.reasons = [...new Set([...lead.reasons, ...rest.reasons])];
+        o.swap = o.swap || r.swap;
         merged = true;
       } else out.push({ ...r, reasons: [...r.reasons] });
     }
     regions = out;
   }
-  return regions.sort((a, b) => b.reasons.length - a.reasons.length || a.y0 - b.y0);
+  return regions.sort((a, b) => !!b.swap - !!a.swap || b.reasons.length - a.reasons.length || a.y0 - b.y0);
 };
 const CACHE_FRAMES = 80;      // frames kept in the browser (images + boxes)
 const PREFETCH_AHEAD = 30;    // frames loaded ahead in ← / → order
