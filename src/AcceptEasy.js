@@ -17,8 +17,10 @@ const fmtZt = (clock, zt0) => {
   return `ZT ${h.toFixed(2)}`;
 };
 
+const nameOf = (cont, split) => (cont !== 2 ? 'continuity v1' : split ? 'continuity v2, merged flies split' : 'continuity v2');
+
 // the scene's frame with the boxes it would be saved with (its proposal, or the saved boxes of a frame saved already)
-function Preview({ scene, cont, zt0, onOpen }) {
+function Preview({ scene, cont, split, zt0, onOpen }) {
   const [fn, setFn] = useState(scene.start);
   const [data, setData] = useState(null);
   const [img, setImg] = useState(null);
@@ -27,13 +29,13 @@ function Preview({ scene, cont, zt0, onOpen }) {
   useEffect(() => {
     let live = true;
     setData(null);
-    api.get(`/api/annotate/frame/${fn}`, { params: { continuity: cont } })
+    api.get(`/api/annotate/frame/${fn}`, { params: { continuity: cont, split: split ? 1 : 0 } })
       .then((r) => { if (live) setData(unwrap(r.data)); }).catch(() => {});
     const im = new Image();
     im.onload = () => { if (live) setImg(im); };
     im.src = apiUrl(`/api/frame/${fn}`);
     return () => { live = false; };
-  }, [fn, cont]);
+  }, [fn, cont, split]);
   useEffect(() => {
     const c = canvas.current;
     if (!c || !img) return;
@@ -65,7 +67,7 @@ function Preview({ scene, cont, zt0, onOpen }) {
       </div>
       <canvas ref={canvas} className="ae-canvas" />
       <div className="qc-muted ae-legend">
-        {data ? (data.saved ? `saved by ${data.author}: kept as it is` : `${data.source === 'continuity2' ? 'continuity v2' : data.source} proposal: `
+        {data ? (data.saved ? `saved by ${data.author}: kept as it is` : `${data.source === 'continuity2' ? nameOf(2, split) : data.source} proposal: `
           + `${(data.boxes || []).filter((b) => b.label).length} flies, ${(data.boxes || []).filter((b) => b.confidence).length} to look at (amber)`
           + `${(data.flags || []).length ? ` · ⚑ ${data.flags.join('; ')}` : ''}`) : 'Reading…'}
       </div>
@@ -73,7 +75,7 @@ function Preview({ scene, cont, zt0, onOpen }) {
   );
 }
 
-export default function AcceptEasy({ experiment, info, scenes, cont, zt0, onClose, onOpenScene, onChanged }) {
+export default function AcceptEasy({ experiment, info, scenes, cont, split, zt0, onClose, onOpenScene, onChanged }) {
   const { log, trackJob } = useConsole();
   const method = info?.easy?.method || 'rules';
   const scores = info?.easy?.scores || {};
@@ -116,13 +118,12 @@ export default function AcceptEasy({ experiment, info, scenes, cont, zt0, onClos
   const toggle = (start) => setTicked((t) => { const n = new Set(t); if (n.has(start)) n.delete(start); else n.add(start); return n; });
   const accept = () => {
     if (!picked.length) return;
-    const label = cont === 2 ? 'continuity v2' : 'continuity';
-    if (!window.confirm(`Save the ${label} proposals of ${frames.toLocaleString()} frames in ${picked.length} easy scene${picked.length === 1 ? '' : 's'} (${method}) as yours?\n\n`
+    if (!window.confirm(`Save the proposals (${nameOf(cont, split)}) of ${frames.toLocaleString()} frames in ${picked.length} easy scene${picked.length === 1 ? '' : 's'} (${method}) as yours?\n\n`
       + 'Frames already saved by anyone are skipped. The log marks each frame "accepted easy scene"; the whole batch can be undone below.')) return;
     setBusy(true);
     setResult(null);
     api.post('/api/annotate/accept_easy', {
-      experiment, continuity: cont, method,
+      experiment, continuity: cont, split, method,
       scenes: picked.map((s) => ({ start: s.start, length: s.length, ...(scores[s.start] != null ? { score: scores[s.start] } : {}) })),
     }).then((r) => {
       const j = unwrap(r.data).job;
@@ -151,7 +152,7 @@ export default function AcceptEasy({ experiment, info, scenes, cont, zt0, onClos
         <header className="card-header">
           <span>Accept easy scenes</span>
           <span className="ov-count">
-            {candidates.length} easy scene{candidates.length === 1 ? '' : 's'} not saved ({method}) · proposal {cont === 2 ? 'continuity v2' : 'continuity v1'}
+            {candidates.length} easy scene{candidates.length === 1 ? '' : 's'} not saved ({method}) · proposal {nameOf(cont, split)}
           </span>
           <span className="spacer" />
           <button className="icon-btn" onClick={onClose} title="Close (a running accept goes on)">✕</button>
@@ -205,7 +206,7 @@ export default function AcceptEasy({ experiment, info, scenes, cont, zt0, onClos
             </div>
           </div>
           <div className="ae-side">
-            {sel ? <Preview scene={sel} cont={cont} zt0={zt0} onOpen={onOpenScene} /> : <div className="qc-muted qc-pad">Click a scene to preview it.</div>}
+            {sel ? <Preview scene={sel} cont={cont} split={split} zt0={zt0} onOpen={onOpenScene} /> : <div className="qc-muted qc-pad">Click a scene to preview it.</div>}
             <div className="ae-batches">
               <div className="ae-sub">Accepted batches</div>
               {(info?.accept_batches || []).length ? (

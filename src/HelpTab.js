@@ -734,6 +734,8 @@ export default function HelpTab() {
             a model trained on the frames people saved in the validated experiments, which scores each scene from what the
             tracker did in it (closest flies, merged blobs, flies kept undetected…): on 12X experiments it left out of its
             training it marked 68 % of the scenes easy with the identities right in 99 % of them (the rules: 46 % and 96 %).
+            With <b>Split merged flies</b> (below) the easy scenes are those of the split proposals: searched and scored on
+            their own, with a model of their own (70 % of the scenes, identities right in 99.6 %).
             The header says which one the ◆ come from; the choice is kept in this browser.
             The top of the list says, in ZT, what the scene proposer <b>looked at</b> (the tracking data it read), where its
             scenes start and end, and what is <b>tracked</b> and <b>recorded</b>; it warns in red when chunks were tracked after
@@ -765,7 +767,8 @@ export default function HelpTab() {
             a slider through its frames, and <b>Open in editor</b>. <b>Accept N scenes…</b> asks once with the number of
             frames, then saves on the server, scene by scene (the bar and the console follow it; <b>■ Stop</b> keeps what is
             saved). Frames already saved by anyone are skipped. The frames are saved under your name with the proposal you
-            use (Continuity v1 / v2); the log of each says "accepted easy scene, continuity2, learned 0.97, batch N", so they
+            use (Continuity v1 / v2, merged flies split or not: the preview shows the same boxes); the log of each says
+            "accepted easy scene, continuity2, learned 0.97, batch N" ("continuity2 split" with merged flies split), so they
             can be found later. <b>Accepted batches</b> lists them: <b>Undo</b> unsaves the frames of a batch still as they
             were accepted (frames you saved again since are kept).
           </p>
@@ -782,7 +785,15 @@ export default function HelpTab() {
             <i>Continuity v1</i> keeps an undetected fly only at a notch; <i>Continuity v2</i> keeps every fly not detected
             where it was last seen (two touching flies are often not segmented), pairs a fly that reappears further away,
             and follows idtrackerai's fragments through crossings. On the validated 12X experiments v2 needed 40 % fewer
-            edits. The header shows "continuity v2 proposal" for its frames. Since
+            edits. The header shows "continuity v2 proposal" for its frames.
+            <b> Split merged flies</b> (next to it, with Continuity v2 only; off unless you tick it, kept in this browser) is
+            for two touching flies detected as one blob. Without it, the proposal puts one fly on the whole blob and the other
+            where it was last seen. With it, a blob much larger than the others ({'≥'} 1.6 times) next to where a fly was just
+            lost is cut in two boxes, one per fly, each on its side; both carry the yellow <b>!</b>: check that they are
+            not swapped. On the validated 12X experiments this halved the edits again. The blob's fragment goes with the box
+            of the fly the tracker followed into it, so with <b>Carry labels</b> a label you change there reaches the next
+            frames (the other box shows the fragment as <code>f65×</code>: it carries nothing). Frames, easy scenes,
+            Accept easy and Pre-download all use the same choice. Since
             each frame starts from the one you saved before it, fixing a frame and pressing Enter carries the fix on. Fix what is wrong, then <Key>Enter</Key> saves the frame and opens the next one (<Key>Ctrl</Key>+<Key>S</Key>, <b>Save all</b>, stays here and saves this frame and every frame of each scene you opened in this session, as each would open: its proposal with the labels and tracks carried into it. Frames of scenes you never opened are left alone). Closing or reloading the page while something is not saved yet makes the browser ask first. The experiment picker is grayed out while saves are on their way, and loading another experiment with annotations not saved yet asks first (they would be dropped).
             Edits are also saved when you leave the frame; a proposal you did not touch is not. Saved frames turn green in the
             strip above the image and count as validated.
@@ -796,7 +807,7 @@ export default function HelpTab() {
             H.264 video, ~20 kB a frame, sharper than the JPEGs the tab otherwise shows, and every frame's boxes); the bar
             shows frames, MB, time left and what the server has built. <b>■ Stop</b> stops; <b>Resume pre-download</b>
             fetches only what is missing; <b>Clear</b> deletes it from this browser. It stays after reloading the page.
-            The boxes kept are those of the Proposal chosen (v1 or v2): changing it fetches that one's boxes again (the
+            The boxes kept are those of the Proposal chosen (v1, v2, v2 with merged flies split): changing it fetches that one's boxes again (the
             images are shared). Saves still go to the server at once. A save that changes other frames (the continuity proposals after it,
             labels carried by fragment) makes those frames come from the server again; another person's saves make their
             chunks be fetched again when the tab is opened. The images need a browser with WebCodecs (Chrome, Edge,

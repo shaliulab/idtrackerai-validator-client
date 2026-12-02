@@ -94,19 +94,37 @@ function SceneCoverage({ cov, zt0, chunksize }) {
 // one row per box (touching flies: overlapping boxes) -> [fragment or null]. Tag boxes (FMB, NEW-FRAGMENT, …) take
 // no row. A row inside a box with a local identity that got no row of its own is one blob holding two flies (a
 // crossing): its fragment is given to neither box (out.shared: box index -> that fragment), or a label given to one
-// fly would be carried through the fragment to the other (same rule as the server's box_fragments).
+// fly would be carried through the fragment to the other (same rule as the server's box_fragments). Except when a box
+// says whose the blob's fragment is (b.fragment: the detection's half of a merged blob split in two, whose box may not
+// hold the blob's centroid; server linked_rows): that box takes it, the other none.
 const isTag = (label) => !!label && !/^\d+$/.test(label);
 const inBox = (b, m) => m.x >= b.x0 && m.x <= b.x1 && m.y >= b.y0 && m.y <= b.y1;
+const LINK_MARGIN = 0.5;      // as the server's: the link holds while the blob's centroid is in the box grown by this share
+const centreDist = (b, m) => Math.hypot(m.x - (b.x0 + b.x1) / 2, m.y - (b.y0 + b.y1) / 2);
 const fragmentsOf = (boxes, machine) => {
   const rows = machine || [];
+  const links = [];
   const pairs = [];
   boxes.forEach((b, i) => rows.forEach((m, j) => {
-    if (m.fragment == null || isTag(b.label) || !inBox(b, m)) return;
-    pairs.push([Math.hypot(m.x - (b.x0 + b.x1) / 2, m.y - (b.y0 + b.y1) / 2), i, j]);
+    if (m.fragment == null || isTag(b.label)) return;
+    if (b.fragment != null && b.fragment === m.fragment) {
+      const mx = LINK_MARGIN * (b.x1 - b.x0);
+      const my = LINK_MARGIN * (b.y1 - b.y0);
+      if (inBox({ x0: b.x0 - mx, x1: b.x1 + mx, y0: b.y0 - my, y1: b.y1 + my }, m)) links.push([centreDist(b, m), i, j]);
+    }
+    if (inBox(b, m)) pairs.push([centreDist(b, m), i, j]);
   }));
+  links.sort((a, b) => a[0] - b[0]);
   pairs.sort((a, b) => a[0] - b[0]);
   const rowOf = boxes.map(() => null);
   const used = new Set();
+  const linked = new Set();
+  for (const [, i, j] of links) {
+    if (rowOf[i] != null || used.has(j)) continue;
+    rowOf[i] = j;
+    used.add(j);
+    linked.add(i);
+  }
   for (const [, i, j] of pairs) {
     if (rowOf[i] != null || used.has(j)) continue;
     rowOf[i] = j;
@@ -119,7 +137,7 @@ const fragmentsOf = (boxes, machine) => {
     const k = rowOf.findIndex((j) => j != null && inBox(b, rows[j]));
     if (k < 0) return;
     out.shared.set(i, rows[rowOf[k]].fragment);
-    out.shared.set(k, rows[rowOf[k]].fragment);
+    if (!linked.has(k)) out.shared.set(k, rows[rowOf[k]].fragment);
   });
   out.shared.forEach((f, i) => { out[i] = null; });
   return out;
@@ -791,10 +809,21 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   useEffect(() => { try { if (easyChoice) localStorage.setItem('fh-annotate-easy-method', easyChoice); else localStorage.removeItem('fh-annotate-easy-method'); } catch { /* ignore */ } }, [easyChoice]);
   const [contDefault, setContDefault] = useState(1);
   const cont = contChoice || contDefault;           // continuity version in use
+  // merged flies split in two boxes (continuity v2 only): true / false, null = the server's default
+  const [splitPick, setSplitPick] = useState(() => { try { const v = localStorage.getItem('fh-annotate-split'); return v === '1' ? true : v === '0' ? false : null; } catch { return null; } });
+  useEffect(() => { try { if (splitPick != null) localStorage.setItem('fh-annotate-split', splitPick ? '1' : '0'); else localStorage.removeItem('fh-annotate-split'); } catch { /* ignore */ } }, [splitPick]);
+  const [splitDefault, setSplitDefault] = useState(false);
+  const split = cont === 2 && (splitPick ?? splitDefault);
+  // what every request for proposals carries: the same proposals for the frames opened, the pre-download, Accept easy
+  const proposalParams = useRef({});
+  proposalParams.current = { continuity: cont, split: split ? 1 : 0 };
   const contRef = useRef(cont);
   contRef.current = cont;
-  const easyRef = useRef(easyChoice);
-  easyRef.current = easyChoice;
+  const easyParams = useRef({});     // only what was chosen: else the server's defaults
+  easyParams.current = {
+    ...(easyChoice ? { easy: easyChoice } : {}), ...(contChoice ? { continuity: contChoice } : {}),
+    ...(splitPick != null ? { split: splitPick ? 1 : 0 } : {}),
+  };
   const [acceptOpen, setAcceptOpen] = useState(false);
   const acceptOpenRef = useRef(false);
   acceptOpenRef.current = acceptOpen;
@@ -802,10 +831,11 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const fetchInfo = useCallback(() => {
     setLoading(true);
     const forExperiment = fetchedFor.current;   // which experiment this info is of (a link waits for it)
-    return api.get('/api/annotate/scenes', { params: easyRef.current ? { easy: easyRef.current } : {} })
+    return api.get('/api/annotate/scenes', { params: easyParams.current })
       .then((r) => {
         const d = unwrap(r.data);
         if (d.options?.continuity_default) setContDefault(d.options.continuity_default);
+        setSplitDefault(!!d.options?.split_default);
         setInfo({ ...d, forExperiment });
       })
       .catch((err) => { setInfo(null); log('error', `Annotate: ${errorOf(err)}`); })
@@ -833,7 +863,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const annotated = useMemo(() => new Map((info?.annotated || []).map((a) => [a.frame_number, a])), [info]);
   const flagged = useMemo(() => new Set(info?.flagged || []), [info]);
   // scenes the continuity proposal should resolve alone: start -> why (null while classified)
-  const easyScenes = info?.easy?.scenes || null;
+  // (those of the other split choice are not shown while this one's are asked for)
+  const easyScenes = (info?.easy && !!info.easy.split === split && info.easy.scenes) || null;
   const nAnimals = info?.n_animals || 0;
 
   // every frame of the scenes, in order: what ← → walk through
@@ -885,11 +916,11 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   packRef.current = pack;
   useEffect(() => {
     if (!currentExperiment) return undefined;
-    const p = new Pack(currentExperiment, () => setPackVersion((v) => v + 1), cont);
+    const p = new Pack(currentExperiment, () => setPackVersion((v) => v + 1), cont, split);
     setPack(p);
     p.ready.then(() => { if (p.video.size || p.data.size) p.refresh().catch(() => {}); });
     return () => p.close();
-  }, [currentExperiment, cont]);
+  }, [currentExperiment, cont, split]);
   // Preload scene: the JPEGs of whole scenes kept in the browser (fn -> object URL, ~120 kB each, ≤ PRELOAD_MAX):
   // opening one of their frames only decodes it, wherever it is in the scene
   const blobUrls = useRef(new Map());
@@ -926,7 +957,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     }
     return cached(images.current, fn, serverImage);
   }, [cached, serverImage]);
-  const serverData = useCallback((n) => queue.current.then(() => api.get(`/api/annotate/frame/${n}`, { params: { continuity: contRef.current } })).then((r) => unwrap(r.data)), []);  // after the saves sent
+  const serverData = useCallback((n) => queue.current.then(() => api.get(`/api/annotate/frame/${n}`, { params: proposalParams.current })).then((r) => unwrap(r.data)), []);  // after the saves sent
   const dataOf = useCallback((fn) => cached(datas.current, fn, (n) => {
     const p = packRef.current;
     const kept = () => p?.frameData(n);
@@ -956,20 +987,21 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   useEffect(() => { images.current.clear(); datas.current.clear(); edits.current.clear(); trackOut.current.clear(); hiddenAt.current.clear(); fragLabels.current.clear(); serverSplits.current.clear(); localTags.current.clear(); worked.current.clear(); leftBoxes.current.clear(); }, [currentExperiment]);
   useEffect(() => { datas.current.clear(); }, [reloadKey, info?.proposal_run?.t]);
   // another tracker for the continuity proposals: the boxes kept are of the other one (the open frame is read again)
-  const contSeen = useRef(cont);
+  const contSeen = useRef(`${cont} ${split}`);
   useEffect(() => {
-    if (contSeen.current === cont) return;
-    contSeen.current = cont;
+    if (contSeen.current === `${cont} ${split}`) return;
+    contSeen.current = `${cont} ${split}`;
     datas.current.clear();
     setReloadKey((k) => k + 1);
-  }, [cont]);
+  }, [cont, split]);
   // another way of finding easy scenes: asked to the server (a job the first time)
-  const easySeen = useRef(easyChoice);
+  // (those of the proposals with merged flies split are others)
+  const easySeen = useRef(`${easyChoice} ${split}`);
   useEffect(() => {
-    if (easySeen.current === easyChoice) return;
-    easySeen.current = easyChoice;
+    if (easySeen.current === `${easyChoice} ${split}`) return;
+    easySeen.current = `${easyChoice} ${split}`;
     if (fetchedFor.current) fetchInfo();
-  }, [easyChoice, fetchInfo]);
+  }, [easyChoice, split, fetchInfo]);
   useEffect(() => { edits.current.clear(); setEditsVersion((v) => v + 1); }, [info?.proposal_run?.t]);
 
   // a frame as shown: unsaved, its carried edits, then the labels given in this session to its fragments (anywhere in
@@ -1208,9 +1240,10 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         relabel: !prev || JSON.stringify(prev.boxes.map((b) => b.label)) !== JSON.stringify(list.map((b) => b.label)),
         // saved as proposed, every fly placed (no ⚑, no box without label): the continuity proposals after it, now
         // from this frame, come out the same (checked on 12X: 1911 of 1911 later frames; with a fly lost or a box
-        // unlabelled 8 % differ, the saved frame cannot carry that fly)
+        // unlabelled 8 % differ, the saved frame cannot carry that fly; with a blob split in two the saved halves place
+        // the flies a little elsewhere than the run did)
         asProposed: !!prev && isContinuity(prev.source) && !(prev.flags || []).length
-          && prev.boxes.every((b) => /^\d+$/.test(b.label)) && sameBoxes(list, prev.boxes),
+          && prev.boxes.every((b) => /^\d+$/.test(b.label) && b.fragment == null) && sameBoxes(list, prev.boxes),
       });
       forget(fn);
     }
@@ -1395,7 +1428,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         if (list.length > 200 && done % 200 === 0) log('info', `Save all: ${done} of ${list.length} frames`);
         let v = datas.current.get(fn)?.value;
         if (!v) {
-          try { v = unwrap((await queue.current.then(() => api.get(`/api/annotate/frame/${fn}`, { params: { continuity: contRef.current } }))).data); } catch (err) {
+          try { v = unwrap((await queue.current.then(() => api.get(`/api/annotate/frame/${fn}`, { params: proposalParams.current }))).data); } catch (err) {
             failed += 1; log('error', `Frame ${fn}: ${errorOf(err)}`); continue;
           }
         }
@@ -1512,7 +1545,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     if (current == null) return;
     // a proposal again (also for a saved frame): the solver's, or idtrackerai's boxes ('tracking')
     const proposal = which === 'continuity' && contRef.current === 2 ? 'continuity2' : which;
-    api.get(`/api/annotate/frame/${current}`, { params: { proposal, continuity: contRef.current } })
+    api.get(`/api/annotate/frame/${current}`, { params: { proposal, ...proposalParams.current } })
       .then((r) => commit(unwrap(r.data).boxes))
       .catch((err) => log('error', errorOf(err)));
   }, [current, commit, log]);
@@ -1525,10 +1558,10 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     const known = datas.current.get(fn)?.value;
     if (known) return composeRef.current(fn, known);
     if (edits.current.has(fn)) return edits.current.get(fn).boxes;
-    const v = unwrap((await api.get(`/api/annotate/frame/${fn}`, { params: { continuity: contRef.current } })).data);
+    const v = unwrap((await api.get(`/api/annotate/frame/${fn}`, { params: proposalParams.current })).data);
     return composeRef.current(fn, v);
   }, []);
-  const plain = ({ x0, y0, x1, y1, label, track }) => (track ? { x0, y0, x1, y1, label, track } : { x0, y0, x1, y1, label });
+  const plain = ({ x0, y0, x1, y1, label, track, fragment }) => ({ x0, y0, x1, y1, label, ...(track ? { track } : {}), ...(fragment != null ? { fragment } : {}) });
   // what the copy keys did, also shown on the frame for a few seconds (the console may be folded or scrolled up)
   const [flash, setFlash] = useState(null);
   useEffect(() => { if (!flash) return undefined; const id = setTimeout(() => setFlash(null), 4000); return () => clearTimeout(id); }, [flash]);
@@ -1900,6 +1933,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const stageW = Math.max(200, Math.floor(stage.width));
   const stageH = Math.max(200, Math.floor(stage.height));
   const doneFrames = info?.annotated?.length || 0;
+  const learnedAvailable = !!(split ? info?.options?.learned_split_available : info?.options?.learned_available);
   const identityOf = (label) => (frame?.concatenation && /^\d+$/.test(label) ? frame.concatenation[label] : undefined);
 
   const queueCard = (
@@ -1981,12 +2015,17 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             <option value={2}>Continuity v2{contDefault === 2 ? ' (default)' : ''}</option>
           </select>
         </label>
+        <label className="field" data-annotate-option="split"
+               title={`Continuity v2 only (kept in this browser). Two touching flies are often detected as one blob: with this on, the proposal cuts that blob in two boxes, one per fly, instead of one box on the blob and one where the other fly was last seen. Both boxes are marked "!" (on validated 12X: half the edits of v2). Also used by the easy scenes, Accept easy and Pre-download. The server's default is ${splitDefault ? 'on' : 'off'}`}>
+          <input type="checkbox" checked={split} disabled={cont !== 2} onChange={(e) => setSplitPick(e.target.checked)} />
+          Split merged flies
+        </label>
         <label className="field" data-annotate-option="easy"
-               title={`How the easy scenes (◆) are found (kept in this browser). Rules: the continuity proposal agrees with idtrackerai everywhere and only flies at a notch are missing. Learned: a model trained on the validated experiments scores each scene (on held-out 12X: 68 % of scenes at 99 % identity precision). ${info?.options?.learned_available ? '' : 'No learned model on this server yet (scripts/train_scene_scorer.py). '}The server's default is ${info?.options?.easy_default || 'rules'}`}>
+               title={`How the easy scenes (◆) are found (kept in this browser). Rules: the continuity proposal agrees with idtrackerai everywhere and only flies at a notch are missing. Learned: a model trained on the validated experiments scores each scene (on held-out 12X: ${split ? '70 % of scenes at 99.6 % identity precision with split merged flies' : '68 % of scenes at 99 % identity precision'}). ${learnedAvailable ? '' : `No learned model ${split ? 'for split merged flies ' : ''}on this server yet (scripts/train_scene_scorer.py${split ? ' --split' : ''}). `}The server's default is ${info?.options?.easy_default || 'rules'}`}>
           Easy
           <select value={easyChoice || info?.easy?.method || info?.options?.easy_default || 'rules'} onChange={(e) => setEasyChoice(e.target.value)}>
             <option value="rules">Rules{info?.options?.easy_default === 'rules' ? ' (default)' : ''}</option>
-            <option value="learned" disabled={info && !info.options?.learned_available}>Learned{info?.options?.easy_default === 'learned' ? ' (default)' : ''}</option>
+            <option value="learned" disabled={info && !learnedAvailable}>Learned{info?.options?.easy_default === 'learned' ? ' (default)' : ''}</option>
           </select>
         </label>
         <span className="toolbar-sep" />
@@ -2106,7 +2145,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             {current != null ? (
               <span>
                 Frame {current.toLocaleString()}
-                {frame?.source && <span className={`bx-source bx-source-${frame.source}`}>{{ solver: 'solver proposal', tracking: 'idtrackerai proposal', continuity: 'continuity proposal', continuity2: 'continuity v2 proposal', saved: 'saved' }[frame.source]}</span>}
+                {frame?.source && <span className={`bx-source bx-source-${frame.source}`}>{{ solver: 'solver proposal', tracking: 'idtrackerai proposal', continuity: 'continuity proposal', continuity2: 'continuity v2 proposal', saved: 'saved' }[frame.source]}{frame.source === 'continuity2' && split ? ', merged flies split' : ''}</span>}
                 {isContinuity(frame?.source) && frame.anchor && (
                   <span className="ov-count" title={frame.anchor.kind === 'saved'
                     ? 'Identities followed by position from the last frame saved before this one'
@@ -2219,7 +2258,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                         title="The boxes of the YOLO + solver proposal again">Solver proposal</button>
                 <button onClick={() => act('proposal', 'button', 'continuity')}
                         title={cont === 2
-                          ? 'Continuity v2: one box per blob, identities followed by position from the last saved frame (or the last frame before the scene with every fly identified); every fly not detected kept where it was last seen, fragments followed through crossings'
+                          ? `Continuity v2: one box per blob, identities followed by position from the last saved frame (or the last frame before the scene with every fly identified); every fly not detected kept where it was last seen, fragments followed through crossings${split ? '; a blob holding two flies cut in two boxes' : ''}`
                           : 'One box per blob, identities followed by position from the last saved frame (or the last frame before the scene with every fly identified); flies lost at a notch kept there'}>{cont === 2 ? 'Continuity v2' : 'Continuity'}</button>
                 <button onClick={() => act('proposal', 'button', 'tracking')} title="One box per blob of idtrackerai, with its local identity">idtrackerai boxes</button>
                 <button onClick={() => act('unsave', 'button')} disabled={!frame?.saved} title="This frame no longer counts as annotated">Unsave</button>
@@ -2288,7 +2327,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                     <td><span className="qc-swatch" style={{ background: labelColor(b.label), border: '1px solid #0006' }} />{b.track ? <span title="Track: kept in the next frames until hidden (H)">{TRACK_MARK} </span> : null}{b.label || '?'}</td>
                     <td className="qc-num qc-muted">{identityOf(b.label) ?? ''}</td>
                     <td className="qc-num">{fragments[i] ?? (fragments.shared?.has(i)
-                      ? <span title="One blob holding this fly and another (a crossing): its fragment carries no label to either box">{fragments.shared.get(i)}×</span>
+                      ? <span title="One blob holding this fly and another (a crossing): its fragment carries no label to this box">{fragments.shared.get(i)}×</span>
                       : '')}</td>
                     <td className="qc-num">{((b.x0 + b.x1) / 2).toFixed(0)}</td>
                     <td className="qc-num">{((b.y0 + b.y1) / 2).toFixed(0)}</td>
@@ -2311,7 +2350,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         </section>
       </div>
       {acceptOpen && (
-        <AcceptEasy experiment={currentExperiment} info={info} scenes={scenes} cont={cont} zt0={zt0}
+        <AcceptEasy experiment={currentExperiment} info={info} scenes={scenes} cont={cont} split={split} zt0={zt0}
                     onClose={() => setAcceptOpen(false)}
                     onOpenScene={(sc) => { setAcceptOpen(false); go(sc.start, sc.k); }}
                     onChanged={() => { forget(null); packRef.current?.markAllStale(); setReloadKey((k) => k + 1); return fetchInfo(); }} />
