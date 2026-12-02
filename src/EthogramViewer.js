@@ -14,7 +14,7 @@ import Hls from 'hls.js/light';
 import api, { apiUrl } from './api';
 import { useConsole } from './MessageConsole';
 import { FlyRow } from './blobs_table';
-import { useStoredNumber } from './layout';
+import { useStoredNumber, useIsNarrow } from './layout';
 import EthogramTrack, { prepareTrack, clampView, formatClock, MIN_VIEW_WIDTH } from './EthogramTrack';
 import DegLabels from './DegLabels';
 
@@ -65,6 +65,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [cursorT, setCursorT] = useState(null);      // seconds since movie start
+  const narrow = useIsNarrow();   // phone: the fly list shows only the fly's number (the app bar has the experiment)
   const [storedWidth, setStoredWidth] = useStoredNumber('fh-ethogram-window', DEFAULT_WIDTH);
   const [view, setViewState] = useState([0, storedWidth]);
   const [follow, setFollow] = useState(() => readFlag('fh-ethogram-follow', true));
@@ -459,12 +460,12 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
     <div style={{ padding: '0 12px 12px' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '12px 0' }}>
         <button style={buttonStyle} onClick={() => step(-1)} title="Previous fly (↑)">◀</button>
-        <label>
+        <label className="eth-fly">
           Fly:&nbsp;
           <select value={fly || ''} onChange={(e) => setFly(e.target.value)} style={selectStyle}>
             {flies.map(({ fly: f, available, activity }) => (
               <option key={f} value={f}>
-                {f}{!available ? ' (no ethogram)' : activity ? ' (activity)' : ''}
+                {narrow ? f.split('__').pop() : f}{!available ? ' (no ethogram)' : activity ? ' (activity)' : ''}
               </option>
             ))}
           </select>

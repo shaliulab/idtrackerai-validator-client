@@ -1196,6 +1196,9 @@ button[data-action=next-uncertain] { white-space: nowrap; }
   .help-glossary { grid-template-columns: 1fr; }
   .help-glossary dd { margin-bottom: 6px; }
 
+  .eth-fly { max-width: 100%; }
+  .eth-fly select { max-width: 100%; }
+
   .qc-row { grid-template-columns: 1fr; }
   .qc-verdict { flex-wrap: wrap; }
   .pose-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
