@@ -202,6 +202,16 @@ function App() {
     try { localStorage.setItem('fh-label-color', colorByLabel ? '1' : '0'); } catch { /* ignore */ }
   }, [colorByLabel]);
 
+  // The Group viewer's lens under the pointer (on unless turned off).
+  const [magnifier, setMagnifier] = useState(() => {
+    try { return localStorage.getItem('fh-viewer-magnifier') !== '0'; }
+    catch { return true; }
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('fh-viewer-magnifier', magnifier ? '1' : '0'); } catch { /* ignore */ }
+  }, [magnifier]);
+
   // index.css switches its color variables on this attribute.
   useEffect(() => {
     document.documentElement.dataset.theme = themeName;
@@ -986,6 +996,7 @@ function App() {
               showPose={showPose}
               labelField={labelField}
               colorByLabel={colorByLabel}
+              magnifier={magnifier}
               onFrameClick={setFrameClick}
             />
           </div>
@@ -1069,6 +1080,8 @@ function App() {
                     setLabelField={setLabelField}
                     colorByLabel={colorByLabel}
                     setColorByLabel={setColorByLabel}
+                    magnifier={magnifier}
+                    setMagnifier={setMagnifier}
                   />
                 </div>
                 <CvatLinks experiment={currentExperiment} frameNumber={frameNumber} />

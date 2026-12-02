@@ -88,6 +88,7 @@ const FrameWithSquare = React.forwardRef(
       showPose,
       labelField = LABEL_FIELD,
       colorByLabel = false,
+      magnifier = true,          // the lens under the pointer (or the finger held on the frame)
       onFrameClick,
     },
     ref,
@@ -415,7 +416,7 @@ const FrameWithSquare = React.forwardRef(
         }
 
         // --- MAGNIFIER OVERLAY ---
-        if (hoverPos && img.naturalWidth > 0) {
+        if (magnifier && hoverPos && img.naturalWidth > 0) {
           const nx = hoverPos.x / sx;
           const ny = hoverPos.y / sy;
 
@@ -534,6 +535,7 @@ const FrameWithSquare = React.forwardRef(
       showPose,
       labelField,
       colorByLabel,
+      magnifier,
     ]);
 
     return (
@@ -565,9 +567,10 @@ const FrameWithSquare = React.forwardRef(
 
 FrameWithSquare.displayName = 'FrameWithSquare';
 
-// What is drawn over the frame: pose skeletons and the field labelling each animal.
+// What is drawn over the frame: pose skeletons, the field labelling each animal and the magnifying glass.
 export function FrameDisplayOptions({
   trackingData, showPose, setShowPose, labelField, setLabelField, colorByLabel, setColorByLabel,
+  magnifier, setMagnifier,
 }) {
   // Which fields the current tracking rows actually carry. Derived from the
   // data rather than hard-coded, so a backend that stops sending `fragment`
@@ -613,6 +616,20 @@ export function FrameDisplayOptions({
             onChange={(e) => setColorByLabel(e.target.checked)}
           />
           Colour by label
+        </label>
+      )}
+      {setMagnifier && (
+        <label
+          className="field check"
+          data-viewer-option="magnifier"
+          title="Zoomed lens over the frame under the pointer (on a touch screen: where the finger is held)"
+        >
+          <input
+            type="checkbox"
+            checked={magnifier}
+            onChange={(e) => setMagnifier(e.target.checked)}
+          />
+          Magnifying glass
         </label>
       )}
     </>
