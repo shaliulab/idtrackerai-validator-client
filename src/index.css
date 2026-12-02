@@ -1049,7 +1049,12 @@ button.ov-sheet.ov-sheet-error { border-color: var(--danger); color: var(--dange
 .bx-label-missing { opacity: 0.55; }
 .bx-tag { font-size: 11px; font-weight: 500; }
 .bx-warnings:empty { display: none; }
-.bx-help { font-size: 11px; line-height: 1.5; }
+.bx-help { font-size: 11px; line-height: 1.5; flex: 0 1 auto; min-height: 60px; overflow: auto; }
+.bx-help-toggle {
+  flex: none; display: block; width: 100%; padding: 4px 10px; border: none; border-top: 1px solid var(--border); border-radius: 0;
+  background: none; color: var(--subtext); font-size: 11.5px; text-align: left;
+}
+@media (min-width: 1101px) { .bx-regions { max-height: max(170px, 35%); } }
 .bx-problems { border-top: 1px solid var(--border); padding: 6px 10px; font-size: 12px; }
 .bx-problems summary { cursor: pointer; }
 .bx-problems-list { max-height: 180px; }
@@ -1162,6 +1167,8 @@ button[data-action=next-uncertain] { white-space: nowrap; }
   /* SLEAP labels / Annotate: list, view and side panel stacked */
   .sl-main { flex-direction: column; height: auto !important; }
   .sl-list, .sl-side { flex: none; max-height: 45vh; }
+  .sl-side:has(.bx-help) { max-height: 80vh; }   /* the shortcuts shown: not at the cost of the boxes */
+  .bx-help { max-height: 35vh; }
   .sl-view { min-width: 0; }
   .bx-stage { flex: none; height: 60vh; min-height: 240px; }
   .bx-full .sl-main { height: 100% !important; }
@@ -1319,6 +1326,7 @@ button[data-action=next-uncertain] { white-space: nowrap; }
   .bx-touchbar-labels { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 auto; }
   .bx-touchbar .btn-primary { margin-left: auto; padding: 0 16px; }
   .bx-help-touch { display: inline; }
+  .bx-help-keys { display: none; }
   .bx-cell { min-height: 14px; }
   .sc-roi-list li { padding: 8px 8px; font-size: 13px; }
   .sc-slider { grid-template-columns: 32px 1fr 76px; }

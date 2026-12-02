@@ -786,6 +786,9 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const edits = useRef(new Map());                  // fn -> {boxes, from}: labels carried from frame `from`, not saved yet
   const [, setEditsVersion] = useState(0);
   const carryGen = useRef(0);
+  // the shortcuts under the boxes table: hidden unless shown here (the toggle, or ?)
+  const [showKeys, setShowKeys] = useState(() => { try { return localStorage.getItem('fh-annotate-shortcuts') === '1'; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem('fh-annotate-shortcuts', showKeys ? '1' : '0'); } catch { /* ignore */ } }, [showKeys]);
   // ZT0 (hour of the folder names' clock, UTC): 12 unless changed here
   const [zt0, setZt0] = useState(() => { try { const v = localStorage.getItem('fh-annotate-zt0'); return v != null && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : 12; } catch { return 12; } });
   useEffect(() => { try { localStorage.setItem('fh-annotate-zt0', String(zt0)); } catch { /* ignore */ } }, [zt0]);          // full screen: only the frame, its navigation and the labels
@@ -1903,6 +1906,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         if (!passes) return;
         t.blur();
       }
+      // the shortcuts' toggle reached with the keyboard (a click does not focus it): Enter presses it
+      if (e.key === 'Enter' && t.closest?.('.bx-help-toggle')) return;
       const k = keys.current;
       if (e.ctrlKey && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); k.undoLast(); return; }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.code === 'KeyS') { e.preventDefault(); k.act('saveNow', 'key'); return; }
@@ -1922,6 +1927,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       if (e.key === 'ArrowLeft') { e.preventDefault(); k.act(e.shiftKey ? 'scene' : 'frame', 'key', -1); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); k.act(e.shiftKey ? 'scene' : 'frame', 'key', 1); }
       else if (e.key === 'Enter') { e.preventDefault(); k.act('accept', 'key'); }
+      else if (e.key === '?') { e.preventDefault(); setShowKeys((v) => !v); }
       // ".": the last action again (as Vim)
       else if (e.key === '.') { e.preventDefault(); k.repeat('key'); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); k.act('remove', 'key'); }
@@ -2424,12 +2430,17 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
               </tbody>
             </table>
           </div>
-          <div className="qc-muted qc-pad bx-help">
+          <button type="button" className="bx-help-toggle" data-action="annotate-shortcuts" aria-expanded={showKeys} aria-controls="bx-help"
+                  onMouseDown={(e) => e.preventDefault()} onClick={() => setShowKeys((v) => !v)}
+                  title={`${showKeys ? 'Hide' : 'Show'} the keyboard shortcuts (?). They are also in How to use`}>
+            <span aria-hidden="true">{showKeys ? '▾' : '▸'}</span> <span className="bx-help-touch">Touch and keyboard</span><span className="bx-help-keys">Keyboard</span> shortcuts
+          </button>
+          {showKeys && <div id="bx-help" className="qc-muted qc-pad bx-help">
             <span className="bx-help-touch">Touch: tap a box to select it, drag it to move, drag its edges / corners to resize, drag outside the boxes to pan, two fingers to zoom; New shape then drag draws a box; the bar under the frame labels, deletes, undoes and saves. </span>
             N / Shift+N then drag: new shape (this frame) / new track (kept in the next frames until H hides it) · drag inside a box: move · drag its edges or corners: resize · drag outside the boxes: pan · 1–9 or Shift+1–9: label (Shift+0: 10, Ctrl+Shift+1…9: 11…19
             {nAnimals > 9 ? '; or two digits quickly' : ''}) · U: no label · Del: delete · Tab: next box · Enter: save &amp; next · Ctrl+S: save all ·
-            ←/→ or D/F: frame · Shift+←/→ or Shift+D/F: scene · G / Shift+G: next / previous flagged frame · J: next uncertain frame of the scene (Continuity v2; saves nothing) · P: copy the frame before inside the dashed region under the pointer · Shift+P: copy the whole frame before · C: copy the region forward N frames · .: repeat · Z / Shift+Z: zoom to the next region to look at / whole frame · M: full screen · Ctrl+Z undo · wheel zoom · right/middle drag or Shift+drag: pan · double click: reset zoom
-          </div>
+            ←/→ or D/F: frame · Shift+←/→ or Shift+D/F: scene · G / Shift+G: next / previous flagged frame · J: next uncertain frame of the scene (Continuity v2; saves nothing) · P: copy the frame before inside the dashed region under the pointer · Shift+P: copy the whole frame before · C: copy the region forward N frames · .: repeat · Z / Shift+Z: zoom to the next region to look at / whole frame · M: full screen · Ctrl+Z undo · wheel zoom · right/middle drag or Shift+drag: pan · double click: reset zoom · ?: hide this
+          </div>}
         </section>
       </div>
       {acceptOpen && (
