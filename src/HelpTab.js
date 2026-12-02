@@ -48,7 +48,7 @@ const SHORTCUTS = [
     [<><Key>1</Key>…<Key>9</Key> or <Key>Shift</Key>+<Key>1</Key>…<Key>9</Key></>, 'Local identity of the selected box (of the next box drawn when none is selected)'],
     [<><Key>Shift</Key>+<Key>0</Key>, <Key>Ctrl</Key>+<Key>Shift</Key>+<Key>1</Key>…<Key>9</Key></>, 'Local identity 10, 11…19 (with 10 or more flies, two digits typed quickly do the same)'],
     [<Key>Enter</Key>, 'Save the frame and open the next one'],
-    [<><Key>Ctrl</Key>+<Key>S</Key></>, 'Save all: this frame and every frame of the scenes opened in this session, staying here'],
+    [<><Key>Ctrl</Key>+<Key>S</Key></>, 'Save all: this frame and every frame of the scenes opened in this session, staying here. Possible swaps of split flies you have not opened are skipped and listed'],
     [<><Key>←</Key> / <Key>→</Key> or <Key>D</Key> / <Key>F</Key></>, 'Previous / next frame of the scenes (Shift: scene), D / F as in CVAT'],
     [<><Key>U</Key> / <Key>Del</Key> or <Key>Backspace</Key> / <Key>Tab</Key></>, 'No label / delete the box / next box (Shift+Tab: previous)'],
     [<><Key>N</Key> / <Key>Shift</Key>+<Key>N</Key>, then drag</>, 'New shape (a box of this frame only) / new track (kept in the next frames until hidden); the same key or Esc cancels'],
@@ -802,12 +802,18 @@ export default function HelpTab() {
             its path smooth, also when the pair turns. Where the paths are not smooth, or the other way round fits nearly as
             well, the frame says so, e.g. <i>10 and 11 may have swapped after being split</i>: J stops there, it is the first
             region of <b>Where to look</b>, and Accept easy does not save the scene. Compare the two flies with the frames
-            before and after, also after they part. <b>Save all</b> does save such a frame, like every other of the scenes
-            you opened. On the validated 12X experiments this halved the edits again. The blob's fragment goes with the box
+            before and after, also after they part. <b>Save all</b> (<Key>Ctrl</Key>+<Key>S</Key>) skips such a frame while
+            you have not had it on the screen in this session, and lists it above the image with the flies and the reason;
+            every other frame of the scenes you opened is saved, the other uncertain ones included. Click a frame of the
+            list to open it, fix it if needed, then <Key>Enter</Key> or Save all saves it. Its scene stays in To do until
+            then, and the list stays (also after a reload, in this browser) until its frames are saved or you dismiss it
+            with ✕; the next Save all lists the ones you still have not opened. Labels carried into a skipped frame, or a
+            region copied into it, wait with it. The frames after it are saved as proposed: if the flies did swap there,
+            look at those too. On the validated 12X experiments this halved the edits again. The blob's fragment goes with the box
             of the fly the tracker followed into it, so with <b>Carry labels</b> a label you change there reaches the next
             frames (the other box shows the fragment as <code>f65×</code>: it carries nothing). Frames, easy scenes,
             Accept easy and Pre-download all use the same choice. Since
-            each frame starts from the one you saved before it, fixing a frame and pressing Enter carries the fix on. Fix what is wrong, then <Key>Enter</Key> saves the frame and opens the next one (<Key>Ctrl</Key>+<Key>S</Key>, <b>Save all</b>, stays here and saves this frame and every frame of each scene you opened in this session, as each would open: its proposal with the labels and tracks carried into it. Frames of scenes you never opened are left alone). Closing or reloading the page while something is not saved yet makes the browser ask first. The experiment picker is grayed out while saves are on their way, and loading another experiment with annotations not saved yet asks first (they would be dropped).
+            each frame starts from the one you saved before it, fixing a frame and pressing Enter carries the fix on. Fix what is wrong, then <Key>Enter</Key> saves the frame and opens the next one (<Key>Ctrl</Key>+<Key>S</Key>, <b>Save all</b>, stays here and saves this frame and every frame of each scene you opened in this session, as each would open: its proposal with the labels and tracks carried into it. Frames of scenes you never opened are left alone, and so are possible swaps of split flies you have not opened: they are listed). Closing or reloading the page while something is not saved yet makes the browser ask first. The experiment picker is grayed out while saves are on their way, and loading another experiment with annotations not saved yet asks first (they would be dropped).
             Edits are also saved when you leave the frame; a proposal you did not touch is not. Saved frames turn green in the
             strip above the image and count as validated.
           </p>
@@ -820,7 +826,7 @@ export default function HelpTab() {
             scene stays in To do. Integrate uses saved frames only: in the others a fly keeps the identity you gave to its
             idtrackerai fragment in a saved frame of the chunk, else idtrackerai's own, and a fly that was not detected is not added. Where those matter,
             save the frames (<Key>Enter</Key> one by one, or <b>Save all</b>, which saves every frame of the scenes you opened, the ones passed over
-            included). The frame that opens follows from the last frame saved before it, so a fix you save there goes on to
+            included, except possible swaps of split flies you have not opened). The frame that opens follows from the last frame saved before it, so a fix you save there goes on to
             the next ones. Your changes to the open frame are saved before moving, as with ▶. When none is left
             ahead it says so and stays in the scene.
           </p>
