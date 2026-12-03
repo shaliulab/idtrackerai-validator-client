@@ -877,9 +877,19 @@ export default function HelpTab() {
             the rest of the chunk, or on into the later chunks. The worst come first, the <b>doubtful</b> ones last. Click one to open
             its frame; the bar above the frame goes to the next one and back to the list, which is checked again with what you saved
             since. <b>Fine</b> takes away a place that is right as it is; it comes back only if the boxes of those flies change there.
-            Nothing is ever corrected for you. It takes some seconds (a 12-fly night about 15 s). It cannot see mistakes where no
-            frame was saved (the <b>QC</b> tab's identity swaps do), a fly with the wrong label in every saved frame, or a swap in
-            which the flies jump further than they are apart.
+            Nothing is ever corrected for you. It takes some seconds (a 12-fly night about 15 s).
+          </p>
+          <p>
+            <b>"Nothing found" is no proof that the labels are right.</b> The check misses:
+          </p>
+          <ul>
+            <li>swaps in which the flies jump further than the distance between them (two flies close together that move fast, or that were not seen for some frames);</li>
+            <li>mistakes in stretches where nobody saved a frame (the <b>QC</b> tab's identity swaps may show some of them);</li>
+            <li>a label that is wrong in every saved frame: nothing changes there, so there is nothing to notice.</li>
+          </ul>
+          <p>
+            One missed swap can leave two flies with each other's names for the rest of the recording, so look yourself at the places
+            where flies touched or were lost.
           </p>
           <p>
             <b>Integrate</b> runs this check first. With nothing to look at it goes on by itself; otherwise it shows the list

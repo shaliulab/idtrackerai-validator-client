@@ -93,7 +93,7 @@ export default function LabelCheck({ experiment, request, zt, zt0, labelColor, u
       const inside = open.filter((e) => e.inside);
       if (goOn && !inside.length && !r.range_error && !r.untracked.length) {
         const rest = open.length ? ` (${plural(open.length, 'place')} outside the ZT range: Check labels lists them)` : '';
-        fns.current.log('success', `Labels checked, ${plural(r.saved_frames, 'saved frame')}: nothing found${rest}`);
+        fns.current.log('success', `Labels checked, ${plural(r.saved_frames, 'saved frame')}: nothing found, which is no proof that they are right${rest}`);
         fns.current.onIntegrate();
       }
     } catch (err) {
@@ -183,8 +183,14 @@ export default function LabelCheck({ experiment, request, zt, zt0, labelColor, u
               <p className="lc-summary" data-lc-count={inside.length}>
                 {inside.length
                   ? <><b>{plural(inside.length, 'place')} to look at</b>{ranged ? ` in the chunks integrated (${ranged[0]}–${ranged[1]})` : ''}, worst first. Integrate would write these labels as they are. Click one to open its frame.</>
-                  : <><b>Nothing found</b>{ranged ? ` in the chunks integrated (${ranged[0]}–${ranged[1]})` : ''}: no two flies trade labels in the saved frames, and no fly has two.</>}
+                  : <><b>Nothing found</b>{ranged ? ` in the chunks integrated (${ranged[0]}–${ranged[1]})` : ''}. This is no proof that the labels are right.</>}
               </p>
+              {!inside.length && (
+                <p className="lc-note" data-lc-limits="">
+                  The check does not see swaps in which the flies jump further than they are apart, mistakes where no frame was saved,
+                  or a label that is wrong in every saved frame.
+                </p>
+              )}
               {unsaved && <p className="lc-note">Changes not saved yet are not checked.</p>}
               {result.range_error && <p className="lc-note">The chunks of the ZT range could not be found ({result.range_error}): everything is listed.</p>}
               {result.untracked.length > 0 && <p className="lc-note">Saved frames in {plural(result.untracked.length, 'chunk')} without tracking ({result.untracked.slice(0, 6).join(', ')}{result.untracked.length > 6 ? '…' : ''}) could not be checked.</p>}
