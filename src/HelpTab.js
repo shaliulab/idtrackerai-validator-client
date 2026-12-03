@@ -871,6 +871,22 @@ export default function HelpTab() {
             <li><Key>P</Key> with the pointer on a dashed region replaces only the boxes inside it (by their centre) with those of the frame before, and does nothing outside the regions (a local identity copied in is taken off a box outside the region); <Key>Shift</Key>+<Key>P</Key> copies all the boxes of the frame just before (as you left it, saved or not); <Key>C</Key> (<b>Copy region forward</b>, N frames in the box next to it) puts this frame’s boxes inside the dashed region under the pointer into the same rectangle of the next N frames, replacing the boxes there (by their centre); those frames show “region from frame …” and are written when you leave each of them or with Save all; with the pointer on a box outside every region (a frame already corrected has no region left there), P and C use that box with a small margin instead; a dashed region whose problem is gone (e.g. the missing fly got its box) stays on that frame in teal, listed as “resolved”, so P and C still work on it; keys typed while a box (N frames, ZT, Frame…) has the cursor go to that box: moving the mouse onto the frame gives them back to the tab; <Key>.</Key> or <b>Repeat</b> does the last action again (a button of the frame, a label, a step, or their keys; a label goes to the box selected now, P to the region under the pointer now); “Machine proposal” starts again from the tracking.</li>
           </ul>
           <p>
+            <b>Check labels</b> looks for mistakes in the frames you saved: two flies that swap labels from one frame to the next
+            (also where a correction stopped partway and the swap starts again later), one fly of the tracking with two different
+            labels, and two boxes on the same fly. Each place says which flies, what is wrong and how far it would go: a few frames,
+            the rest of the chunk, or on into the later chunks. The worst come first, the <b>doubtful</b> ones last. Click one to open
+            its frame; the bar above the frame goes to the next one and back to the list, which is checked again with what you saved
+            since. <b>Fine</b> takes away a place that is right as it is; it comes back only if the boxes of those flies change there.
+            Nothing is ever corrected for you. It takes some seconds (a 12-fly night about 15 s). It cannot see mistakes where no
+            frame was saved (the <b>QC</b> tab's identity swaps do), a fly with the wrong label in every saved frame, or a swap in
+            which the flies jump further than they are apart.
+          </p>
+          <p>
+            <b>Integrate</b> runs this check first. With nothing to look at it goes on by itself; otherwise it shows the list
+            (with a ZT range, the places outside it apart) and you choose: <b>Do not integrate yet</b> or <b>Integrate anyway</b>.
+            If the check does not work it says so, and you choose too.
+          </p>
+          <p>
             <b>Integrate</b> runs <code>integrate-human-annotations --source validator</code> over a ZT range. Without one it covers
             every tracked chunk, so the end of the recording is not left out when your last saved frame is earlier; tick
             <b>Annotated only</b> to integrate only from the first to the last frame you saved. While it runs, <b>■ Stop</b> kills it

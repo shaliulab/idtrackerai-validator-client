@@ -1,0 +1,54 @@
+/* LabelCheck.js: "Check labels" of the Annotate tab, its dialog and the bar above the frame */
+:root { --lc-later: #b91c1c; --lc-chunk: #b45309; --lc-few: #475569; }
+:root[data-theme="dark"] { --lc-later: #fca5a5; --lc-chunk: #fbbf24; --lc-few: #a8b4c4; }
+.ae-overlay.lc-overlay { z-index: 10001; }      /* over the console, which would cover its buttons */
+.lc-dialog > .card-header { flex-wrap: nowrap; }
+.lc-dialog > .card-header .ov-count { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-dialog { width: min(920px, 96vw); max-height: 90vh; display: flex; flex-direction: column; margin: 0; outline: none; }
+.lc-body { flex: 1 1 auto; min-height: 80px; overflow: auto; padding: 10px 14px; }
+.lc-running { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.lc-running progress { width: 220px; max-width: 100%; }
+.lc-failed { border: 1px solid var(--danger); background: var(--danger-soft); border-radius: var(--radius); padding: 8px 12px; overflow-wrap: anywhere; }
+.lc-summary { margin: 0 0 8px; }
+.lc-note { margin: 0 0 8px; color: var(--subtext); overflow-wrap: anywhere; }
+.lc-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lc-entry { display: flex; align-items: stretch; border: 1px solid var(--border); border-left: 4px solid var(--lc-few); border-radius: var(--radius); }
+.lc-later { border-left-color: var(--lc-later); }
+.lc-chunk { border-left-color: var(--lc-chunk); }
+.lc-doubtful { border-left-style: dashed; }
+.lc-fine { opacity: 0.75; }
+.lc-on { outline: 2px solid var(--accent); outline-offset: -1px; }
+.lc-open { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; text-align: left; border: none; background: none; border-radius: 0; white-space: normal; }
+.lc-open:hover { background: var(--btn-hover); }
+.lc-line { display: flex; align-items: center; gap: 2px 10px; flex-wrap: wrap; }
+.lc-frame { color: var(--accent); font-variant-numeric: tabular-nums; }
+.lc-fly { font-weight: 600; white-space: nowrap; }
+.lc-effect { font-weight: 600; font-size: 12px; white-space: nowrap; color: var(--lc-few); }
+.lc-later .lc-effect { color: var(--lc-later); }
+.lc-chunk .lc-effect { color: var(--lc-chunk); }
+.lc-doubt { font-size: 12px; border: 1px dashed var(--border-strong); border-radius: 8px; padding: 0 6px; }
+.lc-what { overflow-wrap: anywhere; }
+.lc-reach { font-size: 12px; color: var(--subtext); }
+.lc-mark { flex: none; border: none; border-left: 1px solid var(--border); border-radius: 0; min-width: 64px; background: none; }
+.lc-mark:hover { background: var(--btn-hover); }
+.lc-fold { border: none; background: none; padding: 4px 0; margin-bottom: 4px; color: var(--accent); text-align: left; white-space: normal; }
+.lc-foot { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+
+.lc-bar { flex: none; margin-bottom: 8px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent-soft); font-size: 12px; }
+.lc-bar-head { position: relative; display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; padding: 4px 40px 4px 8px; }
+.lc-bar-head button { padding: 1px 8px; min-height: 24px; font-size: 12px; }
+.lc-bar-head .lc-bar-close { position: absolute; top: 4px; right: 4px; border: none; background: none; }
+.lc-bar-what { padding: 0 8px 6px; max-height: 64px; overflow: auto; }
+
+@media (max-width: 760px) {
+  .lc-dialog { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; }
+  .lc-entry { flex-direction: column; }
+  .lc-mark { border-left: none; border-top: 1px solid var(--border); min-height: 40px; }
+  .lc-foot button { min-height: 44px; flex: 1 1 40%; white-space: normal; }
+  .lc-foot .spacer { display: none; }
+}
+@media (pointer: coarse) {
+  .lc-bar-head button { min-height: 40px; min-width: 40px; }
+  .lc-bar-head { padding-right: 48px; }
+  .lc-fold { min-height: 40px; }
+}

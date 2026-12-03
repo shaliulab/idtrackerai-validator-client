@@ -20,6 +20,7 @@ import ValidationQueue from './ValidationQueue';
 import PreDownload from './PreDownload';
 import { Pack, isContinuity } from './annotatePack';
 import AcceptEasy from './AcceptEasy';
+import LabelCheck from './LabelCheck';
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const errorOf = (err) => err.response?.data?.error || err.message;
@@ -887,6 +888,9 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const [acceptOpen, setAcceptOpen] = useState(false);
   const acceptOpenRef = useRef(false);
   acceptOpenRef.current = acceptOpen;
+  const [labelCheck, setLabelCheck] = useState(null);     // Check labels (LabelCheck.js): {mode: 'check' | 'integrate'}
+  const labelCheckOpen = useRef(false);                   // its dialog (not its bar above the frame) has the keyboard
+  useEffect(() => { setLabelCheck(null); }, [currentExperiment]);
 
   const fetchInfo = useCallback(() => {
     setLoading(true);
@@ -2191,7 +2195,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   useEffect(() => {
     if (!active) return undefined;
     const onKey = (e) => {
-      if (acceptOpenRef.current) return;    // the review of easy scenes has the keyboard
+      if (acceptOpenRef.current || labelCheckOpen.current) return;    // the review of easy scenes / the label check has the keyboard
       const t = e.target;
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName)) {
         // a ticked checkbox or a number box (N frames, ZT…) keeps the keyboard: letters are still the tab's
@@ -2423,14 +2427,20 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                  onChange={(e) => setOnlyAnnotated(e.target.checked)} />
           Annotated only
         </label>
+        {!info?.bundle && (
+          <button onClick={() => setLabelCheck({ mode: 'check' })} disabled={!doneFrames} data-action="label-check"
+                  title="Look in the saved frames for flies that trade labels and for flies with two labels, which Integrate would write as they are. Nothing is changed">
+            Check labels
+          </button>
+        )}
         {runningIntegration ? (
           <button className="btn-danger" onClick={stopIntegration}
                   title={`Kill ${runningIntegration.title || 'the running integration'} (and its worker processes), e.g. to add a missing annotation first`}>
             ■ Stop
           </button>
         ) : (
-          <button onClick={() => integrate('integrate')} disabled={!doneFrames}
-                  title="Run integrate-human-annotations --source validator: the boxes crossed with the tracking, validated tables written as feathers in flyhostel/validation (the database is not touched)">
+          <button onClick={() => setLabelCheck({ mode: 'integrate' })} disabled={!doneFrames} data-action="integrate"
+                  title="Run integrate-human-annotations --source validator: the boxes crossed with the tracking, validated tables written as feathers in flyhostel/validation (the database is not touched). The saved labels are checked first (Check labels)">
             Integrate
           </button>
         )}
@@ -2585,6 +2595,13 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                   );
                 })}
               </div>
+            )}
+            {labelCheck && (
+              <LabelCheck experiment={currentExperiment} request={labelCheck} zt={zt} zt0={zt0} labelColor={labelColor}
+                          unsaved={Boolean(dirty) || edits.current.size > 0} settle={() => queue.current}
+                          onOpenFrame={(fn) => go(fn, scenes.find((x) => fn >= x.start && fn < x.start + x.length)?.k)}
+                          onIntegrate={() => { setLabelCheck(null); integrate('integrate'); }}
+                          onClose={() => setLabelCheck(null)} onOpenChange={(v) => { labelCheckOpen.current = v; }} />
             )}
             {skippedShown && holds.current.length > 0 && (
               <div className="bx-skipped" role="status" data-annotate-skipped ref={skippedEl}>
