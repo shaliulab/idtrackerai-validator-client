@@ -23,7 +23,8 @@ import AcceptEasy from './AcceptEasy';
 import LabelCheck from './LabelCheck';
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
-const errorOf = (err) => err.response?.data?.error || err.message;
+const errorOf = (err) => err.response?.data?.error || (err.code === 'ERR_NETWORK' ? 'the server could not be reached'
+  : err.code === 'ECONNABORTED' ? `the server did not answer in ${Math.round((err.config?.timeout || 0) / 1000)} s` : err.message);
 // FlyHostel1/4X/<date>/arenas/1 -> FlyHostel1_4X_<date>_arena1 (server experiments.to_flat)
 const flatName = (name) => (name || '').replace(/\//g, '_').replace(/_arenas_(\d+)$/, '_arena$1');
 // the digit of a key by its physical key (Shift+1 is "!" on QWERTY, "1" is Shift+& on AZERTY), numpad included
@@ -248,6 +249,23 @@ const replaceInRegion = (target, source, region) => {
   ];
   return { boxes, added: added.length, replaced: target.length - kept.length, cleared };
 };
+// What is carried into a frame not saved yet (labels of an earlier frame's flies, a region copied forward) is kept as
+// changes, in order, and put on the frame's boxes as they are now: after a correction saved before it those are others.
+// entry: {from, kind, swaps, layers: [{labels: Map(segment key -> label), from} | {region, source} | {boxes}]} (boxes: changed
+// by hand and not written, its save failed: kind 'failed')
+const editedBoxes = (entry, boxes, v, splits) => entry.layers.reduce((list, l) => {
+  if (l.boxes) return l.boxes;
+  if (l.region) return replaceInRegion(list, l.source, l.region).boxes;
+  return applyLabels(list, keysOf(list, v.machine, v.frame_number, splits), l.labels, l.from);
+}, boxes);
+// a request without an answer for this long has failed: what waits for it goes on, and the person can try again
+const ANSWER_MS = 120000;
+// the boxes of the open frame are on their way; how long it has taken once that is more than a moment
+function Updating({ text }) {
+  const [s, setS] = useState(0);
+  useEffect(() => { const t0 = Date.now(); const id = setInterval(() => setS(Math.round((Date.now() - t0) / 1000)), 1000); return () => clearInterval(id); }, []);
+  return <div className="bx-updating" role="status">{text}{s >= 5 ? ` the server has not answered yet (${s} s)` : ''}</div>;
+}
 const FORWARD_MAX = 500;
 const BOX_AREA_PAD = 20;      // px around a box P / C use when the pointer is on a box outside every region      // frames "Copy region forward" writes at most
 const PROPAGATE_MAX = 1000;   // frames a label change is carried forward at most (within its scene)
@@ -812,7 +830,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   // label changes carried forward along each fly's idtrackerai fragment (as a CVAT track)
   const [carry, setCarry] = useState(() => { try { return localStorage.getItem('fh-annotate-carry') !== '0'; } catch { return true; } });
   useEffect(() => { try { localStorage.setItem('fh-annotate-carry', carry ? '1' : '0'); } catch { /* ignore */ } }, [carry]);
-  const edits = useRef(new Map());                  // fn -> {boxes, from}: labels carried from frame `from`, not saved yet
+  const edits = useRef(new Map());                  // fn -> {from, layers}: what is carried into it, not saved yet (editedBoxes)
   const [, setEditsVersion] = useState(0);
   const carryGen = useRef(0);
   // the shortcuts under the boxes table: hidden unless shown here (the toggle, or ?)
@@ -853,13 +871,20 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const digits = useRef({ text: '', t: 0 });
   const currentRef = useRef(null);
   currentRef.current = current;
-  // the open frame's boxes as they were shown (refreshOpen: replaced only while untouched)
+  // the open frame's boxes as they were shown (dropOutdated: asked for again only while untouched)
   const shownRef = useRef(null);
   const boxesRef = useRef(boxes);
   boxesRef.current = boxes;
   const frameRef = useRef(null);
   frameRef.current = frame;
   const [reloadKey, setReloadKey] = useState(0);
+  const [reopen, setReopen] = useState(0);          // the open frame's boxes are outdated: asked for again
+  const chunkSize = useRef(Infinity);
+  chunkSize.current = info?.chunksize || Infinity;
+  const chunkOf = useCallback((fn) => Math.floor(fn / chunkSize.current), []);
+  const outdated = useRef(new Map());               // fn -> its answer before a save changed it: only where its fragments are (carry)
+  const sending = useRef(new Map());                // fn -> saves of it on their way
+  const corrections = useRef(new Map());            // chunk -> frame last corrected in it (said while the boxes after it are updated)
   // the person's choices, kept in this browser: tracker of the continuity proposal (1 / 2, null = the server's default)
   // and how easy scenes are found ('rules' / 'learned', null = the server's default)
   const [contChoice, setContChoice] = useState(() => { try { const v = Number(localStorage.getItem('fh-annotate-continuity')); return v === 1 || v === 2 ? v : null; } catch { return null; } });
@@ -1006,6 +1031,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     // decoded ahead too: a 2100 px JPEG takes a while to decode when it is first drawn
     img.onload = () => (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(() => resolve(img));
     img.onerror = () => reject(new Error(`Could not read frame ${n}`));
+    setTimeout(() => reject(new Error(`Could not read frame ${n}: no answer in ${ANSWER_MS / 1000} s`)), ANSWER_MS);
     img.src = blobUrls.current.get(n) || apiUrl(`/api/frame/${n}`);
   }), []);
   // pre-downloaded frames: decoded here (ImageBitmaps, 17 MB each at 2100 px: fewer kept)
@@ -1023,7 +1049,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     }
     return cached(images.current, fn, serverImage);
   }, [cached, serverImage]);
-  const serverData = useCallback((n) => queue.current.then(() => api.get(`/api/annotate/frame/${n}`, { params: proposalParams.current })).then((r) => unwrap(r.data)), []);  // after the saves sent
+  const serverData = useCallback((n) => queue.current.then(() => api.get(`/api/annotate/frame/${n}`, { params: proposalParams.current, timeout: ANSWER_MS })).then((r) => unwrap(r.data)), []);  // after the saves sent
   const dataOf = useCallback((fn) => cached(datas.current, fn, (n) => {
     const p = packRef.current;
     const kept = () => p?.frameData(n);
@@ -1031,28 +1057,30 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     return p && !p.loaded ? p.ready.then(fromPack) : fromPack();
   }, DATA_CACHE), [cached, serverData]);
   const forget = useCallback((fn) => { if (fn == null) datas.current.clear(); else datas.current.delete(fn); }, []);
-  // A save of an earlier frame landed while this one was open (Enter saves and opens the next frame at once): its
-  // continuity proposal / inherited labels may have changed. Read it again and show it, unless it was touched
-  // (edits, labels carried into it): the person's changes win
-  const refreshOpen = useCallback(() => {
-    const fn = currentRef.current;
-    const shown = shownRef.current;
-    if (fn == null || !shown || shown.fn !== fn) return;
-    const untouched = () => currentRef.current === fn && shownRef.current === shown && boxesRef.current === shown.boxes
-      && !edits.current.has(fn);
-    if (!untouched()) return;
-    datas.current.delete(fn);
-    dataOf(fn).promise.then((v) => {
-      if (!untouched()) return;
-      // asked before it was saved, answered after: what was saved stays
-      if (!v.saved && annotatedRef.current.has(fn)) { if (datas.current.get(fn)?.value === v) datas.current.delete(fn); return; }
-      const composed = composeRef.current(fn, v);
-      shownRef.current = { fn, boxes: composed };
-      undo.current = [];
-      setFrame(v); setBoxes(composed); setLoaded(v.boxes);
-    }, () => { /* kept as shown */ });
-  }, [dataOf]);
-  useEffect(() => { images.current.clear(); datas.current.clear(); edits.current.clear(); trackOut.current.clear(); hiddenAt.current.clear(); fragLabels.current.clear(); serverSplits.current.clear(); localTags.current.clear(); worked.current.clear(); leftBoxes.current.clear(); opened.current.clear(); }, [currentExperiment]);
+  // A save (or labels given to fragments) is sent: the boxes of the other frames it changes are dropped now, not when it
+  // is answered, so none is shown, saved or copied as it was before; asked for again, they wait for what was sent
+  // (serverData). from: the frames of the chunk after it whose proposal follows from it (null: every frame, saved ones
+  // too: labels); but: frames being written. The open frame is asked for again unless it was changed by hand.
+  // Returns what to call once answered (kept data fetched meanwhile may be from before).
+  const dropOutdated = useCallback((chunk, from, but) => {
+    const hit = (k) => chunkOf(k) === chunk && (from == null || k > from) && !but.has(k);
+    const follows = (v) => from == null || !v || isContinuity(v.source);
+    const open = currentRef.current;
+    const openValue = open != null && (datas.current.get(open)?.value || (frameRef.current?.frame_number === open ? frameRef.current : null));
+    for (const [k, e] of [...datas.current]) {
+      if (!hit(k) || !follows(e.value)) continue;
+      if (e.value) outdated.current.set(k, e.value);
+      datas.current.evict(k);
+    }
+    while (outdated.current.size > DATA_CACHE) outdated.current.delete(outdated.current.keys().next().value);
+    for (const k of [...leftBoxes.current.keys()]) if (hit(k) && !sending.current.has(k) && (from == null || !annotatedRef.current.has(k))) leftBoxes.current.delete(k);
+    const touched = shownRef.current?.fn === open && (undo.current.length > 0 || boxesRef.current !== shownRef.current.boxes);
+    if (open != null && hit(open) && follows(openValue) && !touched) setReopen((n) => n + 1);
+    const p = packRef.current;
+    const release = p?.hold(chunk, from ?? -1);
+    return () => { if (!p) return; if (from == null) p.staleChunk(chunk); else p.staleAfter(chunk, from); release(); };
+  }, [chunkOf]);
+  useEffect(() => { images.current.clear(); datas.current.clear(); edits.current.clear(); trackOut.current.clear(); hiddenAt.current.clear(); fragLabels.current.clear(); serverSplits.current.clear(); localTags.current.clear(); worked.current.clear(); leftBoxes.current.clear(); opened.current.clear(); outdated.current.clear(); sending.current.clear(); corrections.current.clear(); }, [currentExperiment]);
   const keepHolds = useCallback((shown) => {
     if (shown != null) setSkippedShown(shown);
     setSkippedVersion((v) => v + 1);
@@ -1129,7 +1157,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const compose = useCallback((fn, v) => {
     let shown = v.boxes;
     if (v.fragment_splits) serverSplits.current.set(v.chunk, new Map(Object.entries(v.fragment_splits).map(([f, fs]) => [Number(f), fs])));
-    shown = edits.current.get(fn)?.boxes ?? shown;   // also saved frames (Copy region forward)
+    const carried = edits.current.get(fn);           // also into saved frames (Copy region forward)
+    if (carried) shown = editedBoxes(carried, shown, v, splitsOf(v.chunk));
     if (!v.saved) {
       if (carry) shown = inheritFragments(shown, v.machine, fragLabels.current.get(v.chunk), fn, splitsOf(v.chunk));
     }
@@ -1160,22 +1189,22 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     const fn = current;
     const { chunk } = frame;
     setPending((n) => n + 1);
+    const others = [...annotatedRef.current.keys(), ...sending.current.keys()].some((k) => k !== fn && chunkOf(k) === chunk);
+    let settled = others ? dropOutdated(chunk, null, new Set([fn])) : null;
     const p = queue.current.then(() => api.post('/api/annotate/relabel_fragments', {
       experiment: currentExperiment, frame_number: fn, mapping: Object.fromEntries(given), tags: [...tags],
-    }))
+    }, { timeout: ANSWER_MS }))
       .then((r) => {
         const d = unwrap(r.data);
         if (!d.changed.length) return;
-        packRef.current?.staleChunk(chunk);
-        for (const [k, e] of [...datas.current]) if (k !== currentRef.current && e.value?.chunk === chunk) datas.current.delete(k);
-        if (currentRef.current !== fn && frameRef.current?.chunk === chunk) refreshOpen();
+        if (!settled) settled = dropOutdated(chunk, null, new Set([fn]));    // saved by someone else meanwhile
         const pairs = Object.entries(d.mapping).map(([f, l]) => `fragment ${f} → ${l}`).join(', ');
         log('info', `Frame ${fn}: ${pairs} written in ${d.changed.length} saved frame${d.changed.length === 1 ? '' : 's'} of chunk ${chunk}`);
       })
       .catch((err) => log('error', `Frame ${fn}: the saved frames of chunk ${chunk} were not relabelled: ${errorOf(err)}`))
-      .finally(() => setPending((n) => n - 1));
+      .finally(() => { settled?.(); setPending((n) => n - 1); });
     queue.current = p;
-  }, [current, frame, carry, currentExperiment, log, splitsOf, refreshOpen]);
+  }, [current, frame, carry, currentExperiment, log, splitsOf, chunkOf, dropOutdated]);
 
   // Preload scene: every frame of the current scene read in order (forward reads are fast, a seek costs 1-3 s) and
   // kept as JPEG blobs; a second click stops it
@@ -1246,6 +1275,12 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     setSelected(null);
     undo.current = [];
     const d = dataOf(current);
+    const ask = (promise, again) => promise.then((v) => {
+      if (id !== latest.current) return;
+      // asked before it was saved here, answered after: once more
+      if (!again && !v.saved && annotatedRef.current.has(current)) { forget(current); ask(dataOf(current).promise, true); return; }
+      show(v);
+    }).catch((err) => { if (id === latest.current) { setFrame({ error: errorOf(err) }); setBoxes([]); setLoaded([]); } });
     const show = (v) => {
       const composed = composeRef.current(current, v);
       shownRef.current = { fn: current, boxes: composed };
@@ -1256,30 +1291,35 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       // nothing of the frame left before while this one loads: a key pressed meanwhile (Enter, →) must not save the
       // boxes of the frame before as this frame's
       setFrame(null); setBoxes([]); setLoaded([]);
-      d.promise.then((v) => { if (id === latest.current) show(v); })
-        .catch((err) => { if (id === latest.current) { setFrame({ error: errorOf(err) }); setBoxes([]); setLoaded([]); } });
+      shownRef.current = null;
+      ask(d.promise, false);
     }
+    setImageError(null);
     const im = imageOf(current);
     if (im.value) { setImage(im.value); setImageFn(current); return undefined; }
     // the frame shown stays until this one is here, without its boxes; greyed only when that takes a while
     im.promise.then((img) => { if (id === latest.current) { setImage(img); setImageFn(current); } })
-      .catch((err) => { if (id === latest.current) { setImage(null); setImageFn(null); log('error', err.message); } });
+      .catch((err) => { if (id === latest.current) { setImage(null); setImageFn(null); setImageError({ fn: current, text: err.message }); log('error', err.message); } });
     const timer = setTimeout(() => { if (id === latest.current) setSlowFn(current); }, GREY_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [current, reloadKey, dataOf, imageOf, log]);
+  }, [current, reloadKey, reopen, dataOf, imageOf, log, forget]);
 
   // the image shown is another frame's while this one loads (`stale`: its boxes are not drawn, drags only pan);
   // greyed with "Loading frame N…" once that has taken GREY_AFTER_MS (`grey`)
   const [slowFn, setSlowFn] = useState(null);
+  const [imageError, setImageError] = useState(null);      // {fn, text}: the image of that frame could not be read
   const stale = image && current != null && imageFn !== current ? current : null;
   const grey = stale != null && slowFn === current;
   useEffect(() => { setImage(null); setImageFn(null); }, [currentExperiment]);
 
   // only the boxes of the frame open (frame loaded and its number the current one) are ever saved as that frame
   const ready = Boolean(frame && !frame.error && frame.frame_number === current);
-  const dirty = ready && !sameBoxes(boxes, loaded);
+  // changed here, or something was carried into it (the boxes proposed now may have it already: saved all the same)
+  const dirty = ready && (!sameBoxes(boxes, loaded) || (edits.current.has(current) && !frame.saved));
   // the frame is on the screen, image and boxes, and was painted: opened (Save all then saves its possible swaps too)
   const onScreen = active && ready && image && imageFn === current ? current : null;
+  // its boxes are being read, made, or made again after a correction: nothing is drawn, saved or copied meanwhile
+  const updating = current != null && !ready && !frame?.error;
   useEffect(() => {
     if (onScreen == null) return undefined;
     let timer;
@@ -1328,13 +1368,14 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   useEffect(() => { pastRegions.current.clear(); }, [currentExperiment]);
   const regions = useMemo(() => {
     if (current == null || !frame || frame.error || frame.frame_number !== current) return [];
-    const prev = edits.current.get(current - 1)?.boxes ?? datas.current.get(current - 1)?.value?.boxes;
+    const before = datas.current.get(current - 1)?.value;
+    const prev = before && edits.current.has(current - 1) ? editedBoxes(edits.current.get(current - 1), before.boxes, before, splitsOf(before.chunk)) : before?.boxes;
     const live = findRegions(boxes, fragments, frame, prev, duplicates);
     const resolved = (pastRegions.current.get(current) || []).filter((r) => !live.some((l) => overlaps(l, r)))
       .map((r) => ({ ...r, resolved: true }));
     pastRegions.current.set(current, [...live.map(({ resolved: _r, ...r }) => r), ...resolved.map(({ resolved: _r, ...r }) => r)]);
     return [...live, ...resolved];
-  }, [boxes, fragments, frame, current, duplicates]);
+  }, [boxes, fragments, frame, current, duplicates, splitsOf]);
   const openRegions = regions.filter((r) => !r.resolved).length;
   // zoom to the first region when a frame opens (if on), then Z / the list for the others
   const autoFocused = useRef(null);
@@ -1355,27 +1396,55 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   // frames written by the server in one transaction per request (POST /api/annotate/frames: each frame its own
   // request cost ~0.1-0.2 s, the disk syncs of its transaction), in the order queued; resolves to one bool per frame
   const refetchRef = useRef(null);   // set by the prefetch below
+  // items: [frame, boxes, changed by hand]
   const saveMany = useCallback((items) => {
     if (!items.length) return Promise.resolve([]);
     setPending((n) => n + 1);
-    const before = new Map();
+    const settled = [];
+    const writing = new Set(items.map(([fn]) => fn));
+    const changes = new Map();     // chunk -> null (labels given: all of it) / first frame the proposals after which change
     for (const [fn, list] of items) {
       const prev = datas.current.get(fn)?.value;
-      before.set(fn, {
-        prev,
-        relabel: !prev || JSON.stringify(prev.boxes.map((b) => b.label)) !== JSON.stringify(list.map((b) => b.label)),
-        // saved as proposed, every fly placed (no ⚑, no box without label): the continuity proposals after it, now
-        // from this frame, come out the same (checked on 12X: 1911 of 1911 later frames; with a fly lost or a box
-        // unlabelled 8 % differ, the saved frame cannot carry that fly; with a blob split in two the saved halves place
-        // the flies a little elsewhere than the run did)
-        asProposed: !doubts.current[fn] && !!prev && isContinuity(prev.source) && !(prev.flags || []).length
-          && prev.boxes.every((b) => /^\d+$/.test(b.label) && b.fragment == null) && sameBoxes(list, prev.boxes),
-      });
+      const relabel = !prev || JSON.stringify(prev.boxes.map((b) => b.label)) !== JSON.stringify(list.map((b) => b.label));
+      // saved as proposed, every fly placed (no ⚑, no box without label): the continuity proposals after it, now
+      // from this frame, come out the same (checked on 12X: 1911 of 1911 later frames; with a fly lost or a box
+      // unlabelled 8 % differ, the saved frame cannot carry that fly; with a blob split in two the saved halves place
+      // the flies a little elsewhere than the run did)
+      const asProposed = !doubts.current[fn] && !!prev && isContinuity(prev.source) && !(prev.flags || []).length
+        && prev.boxes.every((b) => /^\d+$/.test(b.label) && b.fragment == null) && sameBoxes(list, prev.boxes);
+      const unchanged = !doubts.current[fn] && !!prev?.saved && JSON.stringify(prev.boxes) === JSON.stringify(list);   // saved again as it was
       forget(fn);
+      sending.current.set(fn, (sending.current.get(fn) || 0) + 1);
+      settled.push(packRef.current?.hold(chunkOf(fn), fn - 1, fn));
+      // other frames of the chunk inherit labels from the saved ones (server side); the continuity proposals after it
+      // start from this frame now (its boxes, a fly at a notch moved included)
+      const c = chunkOf(fn);
+      if (relabel) changes.set(c, null);
+      else if (!asProposed && !unchanged && changes.get(c) !== null) changes.set(c, Math.min(fn, changes.get(c) ?? fn));
+      if (relabel || !(asProposed || unchanged)) corrections.current.set(c, fn);
     }
+    for (const [c, from] of changes) settled.push(dropOutdated(c, from, writing));
+    // not written: said on the frame too, and what was changed by hand is kept to be saved again (listed next to the save
+    // status; opened, the frame has it); the frames after it are asked for again and follow from what is saved
+    const failed = (list, why) => {
+      if (!list.length) return;
+      const [[first]] = list;
+      const kept = list.filter((x) => x[2]);
+      for (const [fn, boxesOf] of kept) {
+        edits.current.set(fn, { from: fn, kind: 'failed', swaps: edits.current.get(fn)?.swaps, layers: [{ boxes: boxesOf }] });
+        if (fn === currentRef.current && frameRef.current?.frame_number === fn) setLoaded(frameRef.current.boxes);
+      }
+      for (const [fn] of list) if (corrections.current.get(chunkOf(fn)) === fn) corrections.current.delete(chunkOf(fn));
+      const reasons = [...new Set(list.map(([fn]) => why(fn)))];
+      const text = `${list.length === 1 ? `Frame ${first}` : `${list.length} frames (${first}–${list[list.length - 1][0]})`} not saved: ${reasons.slice(0, 3).join('; ')}`
+        + (kept.length ? '. Your changes are kept here: Save all (Ctrl+S) tries again' : '');
+      log('error', text);
+      setFlash({ level: 'error', text, t: Date.now() });
+      setEditsVersion((v) => v + 1);
+    };
     const p = queue.current.then(() => api.post('/api/annotate/frames', {
       experiment: currentExperiment, frames: items.map(([fn, list]) => ({ frame_number: fn, boxes: list })),
-    })
+    }, { timeout: ANSWER_MS })
       .then((r) => {
         const { saved = [], errors = {} } = unwrap(r.data);
         let editsChanged = false;
@@ -1398,27 +1467,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         }
         for (const d of saved) {
           const fn = d.frame_number;
-          const { prev, relabel, asProposed } = before.get(fn) || {};
           if (edits.current.delete(fn)) editsChanged = true;
           forget(fn);
-          // other frames of the chunk inherit labels from the saved ones (server side): read them again
-          const open = currentRef.current;
-          const openFrame = frameRef.current?.frame_number === open ? frameRef.current : null;
-          let refresh = false;
-          if (relabel && prev) {
-            packRef.current?.staleChunk(prev.chunk);
-            for (const [k, e] of [...datas.current]) if (e.value?.chunk === prev.chunk) datas.current.delete(k);
-            refresh = open !== fn && openFrame?.chunk === prev.chunk;
-          }
-          // the continuity proposals after it start from this frame now (its boxes, a fly at a notch moved included)
-          // (not when it was saved as proposed: they come out the same, and the boxes of a preloaded scene stay)
-          if (!asProposed) {
-            packRef.current?.staleAfter(d.chunk, fn);
-            // (and those on their way, asked before it was saved)
-            for (const [k, e] of [...datas.current]) if (k > fn && k !== open && (!e.value || (isContinuity(e.value.source) && e.value.chunk === d.chunk))) datas.current.delete(k);
-            if (open > fn && openFrame?.chunk === d.chunk && isContinuity(openFrame.source)) refresh = true;
-          }
-          if (refresh) refreshOpen();
           if (fn === currentRef.current) {
             // Save all wrote it as now proposed (a frame before it was just corrected): shown as saved, unless changed since
             if (shownRef.current?.fn === fn && shownRef.current.boxes === boxesRef.current && !undo.current.length && !sameBoxes(boxesRef.current, d.boxes)) {
@@ -1438,18 +1488,22 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             return { ...old, annotated: [...rest, ...saved.map((d) => ({ frame_number: d.frame_number, author: d.author, updated: d.updated, n_boxes: d.boxes.length }))] };
           });
         }
-        for (const [fn, text] of Object.entries(errors)) log('error', `Frame ${fn} not saved: ${text}`);
         const ok = new Set(saved.map((d) => d.frame_number));
+        failed(items.filter(([fn]) => !ok.has(fn)), (fn) => errors[fn] || 'the server did not write it');
         return items.map(([fn]) => ok.has(fn));
       })
       .catch((err) => {
-        log('error', items.length === 1 ? `Frame ${items[0][0]} not saved: ${errorOf(err)}` : `${items.length} frames (${items[0][0]}–${items[items.length - 1][0]}) not saved: ${errorOf(err)}`);
+        failed(items, () => errorOf(err));
         return items.map(() => false);
       })
-      .finally(() => setPending((n) => n - 1)));
+      .finally(() => {
+        for (const [fn] of items) { const n = sending.current.get(fn) - 1; if (n > 0) sending.current.set(fn, n); else sending.current.delete(fn); }
+        for (const done of settled) done?.();
+        setPending((n) => n - 1);
+      }));
     queue.current = p;
     return p;
-  }, [currentExperiment, log, forget, refreshOpen, keepHolds]);
+  }, [currentExperiment, log, forget, keepHolds, chunkOf, dropOutdated]);
   // A possible swap was checked (frame fn saved) after a later frame of the same scenes had been saved: that one has the
   // flies as they were followed before. Compared with what follows from fn now; when other flies are there it is a
   // doubt as well (opened and saved again, it is compared with the next one in turn)
@@ -1479,7 +1533,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       keepHolds();
     }
   };
-  const save = useCallback((fn, list) => saveMany([[fn, list]]).then((ok) => ok[0]), [saveMany]);
+  const save = useCallback((fn, list) => saveMany([[fn, list, undo.current.length > 0 || edits.current.get(fn)?.kind === 'failed']]).then((ok) => ok[0]), [saveMany]);
 
   const unsave = useCallback(() => {
     if (current == null || !frame?.saved) return;
@@ -1513,14 +1567,15 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       leftBoxes.current.set(current, boxes);
     }
     // Enter has just saved it (`dirty` of this render does not know yet): not sent twice
-    if (dirty && justSaved.current !== current && !waits()) {
+    // carried into it only, and gone before its image was there: stays to be saved (Save all, or when it is looked at)
+    if (dirty && justSaved.current !== current && !waits() && (undo.current.length > 0 || onScreen === current)) {
       if (duplicates.length) { log('warning', `Frame ${current}: local identity ${duplicates.join(', ')} is on two boxes. Fix it (or Ctrl+Z) before leaving the frame`); return false; }
       save(current, boxes);
     }
     if (k != null) setSceneK(k);
     setCurrent(fn);
     return true;
-  }, [current, frame, dirty, duplicates, boxes, save, log, waits]);
+  }, [current, frame, dirty, duplicates, boxes, save, log, waits, onScreen]);
 
   const goRef = useRef(go);
   goRef.current = go;
@@ -1570,19 +1625,26 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     if (j >= 0 && j < list.length) go(list[j].start, list[j].k);
   }, [shownScenes, current, sceneOf, go]);
 
+  // what the copy keys and Save all did, also shown on the frame for a few seconds (the console may be folded or scrolled up)
+  const [flash, setFlash] = useState(null);
   // accept this frame as it is shown, then the next one
   const accept = useCallback(() => {
-    if (current == null || !ready) return;
+    if (current == null) return;
+    if (onScreen !== current) {
+      // not what the person looked at: the boxes are being updated, or the image is not there yet
+      const what = ready ? 'image' : 'boxes';
+      const broken = ready ? imageError?.fn === current : frame?.error;
+      setFlash({ level: 'warning', t: Date.now(), text: `Frame ${current}: nothing saved, its ${what} ${broken ? 'could not be read (Retry)' : `${ready ? 'is' : 'are'} not there yet`}` });
+      return;
+    }
     if (duplicates.length) { log('warning', `Local identity ${duplicates.join(', ')} is on two boxes`); return; }
     save(current, boxes);
     setLoaded(boxes);
     justSaved.current = current;
     stepFrame(1);
     justSaved.current = null;
-  }, [current, frame, boxes, duplicates, save, stepFrame, log]);
+  }, [current, frame, boxes, duplicates, save, stepFrame, log, onScreen, ready, imageError]);
 
-  // what the copy keys and Save all did, also shown on the frame for a few seconds (the console may be folded or scrolled up)
-  const [flash, setFlash] = useState(null);
   useEffect(() => { if (!flash) return undefined; const id = setTimeout(() => setFlash(null), 4000); return () => clearTimeout(id); }, [flash]);
   const say = useCallback((level, text) => { log(level, text); setFlash({ level, text, t: Date.now() }); }, [log]);
 
@@ -1635,7 +1697,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
           for (let fn = sc.start; fn < sc.start + sc.length && !todo; fn += 1) todo = !annotatedRef.current.has(fn);
           if (!todo) continue;
           try {
-            const d = unwrap((await api.get('/api/annotate/uncertain', { params: { ...proposalParams.current, start: sc.start, length: sc.length } })).data);
+            const d = unwrap((await api.get('/api/annotate/uncertain', { params: { ...proposalParams.current, start: sc.start, length: sc.length }, timeout: 3 * ANSWER_MS })).data);
             if (currentExperimentRef.current !== currentExperiment) return null;
             noteDoubts(d.swaps);
             for (const [fn, x] of Object.entries(d.swaps)) out.set(Number(fn), x);
@@ -1662,10 +1724,12 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         if (g?.flags) { await flush(); g.flags = await flagsOf(g); }
       }
       const read = async (fn) => {
-        const v = datas.current.get(fn)?.value;
+        // (dropped when something it follows from was sent: asked for again after that)
+        const v = await dataOf(fn).promise;
         // kept from before the server gave the possible swaps: ask again
-        if (v && !(split && !v.saved && isContinuity(v.source) && !Array.isArray(v.swaps))) return v;
-        return unwrap((await queue.current.then(() => api.get(`/api/annotate/frame/${fn}`, { params: proposalParams.current }))).data);
+        if (!(split && !v.saved && isContinuity(v.source) && !Array.isArray(v.swaps))) return v;
+        forget(fn);
+        return dataOf(fn).promise;
       };
       let done = 0;
       let corrected = false;     // the last frame gathered is not as proposed: the proposals after it change with it
@@ -1677,7 +1741,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         try {
           v = await read(fn);
           shown = composeRef.current(fn, v);
-          if (split && corrected && !v.saved && sameBoxes(shown, v.boxes)) {
+          if (corrected && !v.saved && sameBoxes(shown, v.boxes)) {
             await flush();
             v = await read(fn);
             shown = composeRef.current(fn, v);
@@ -1691,9 +1755,18 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         const dup = shown.find((b) => /^\d+$/.test(b.label) && (labels.has(b.label) || !labels.add(b.label)));
         if (dup) { failed += 1; log('warning', `Frame ${fn} not saved: local identity ${dup.label} is on two boxes`); return; }
         if (!v.saved) corrected = !sameBoxes(shown, v.boxes);
-        batch.push([fn, shown]);
+        batch.push([fn, shown, edits.current.get(fn)?.kind === 'failed']);
         if (batch.length >= SAVE_BATCH) { sent.push(saveMany(batch)); batch = []; }
       };
+      // changed by hand and left, but the save failed: written whatever comes before, as it was then
+      if (careful) {
+        const again = [...edits.current].filter(([fn, e]) => e.kind === 'failed' && frames.has(fn)).map(([fn]) => fn).sort((a, b) => a - b);
+        for (const fn of again) { await write(fn, true); frames.delete(fn); }
+        if (again.length) {
+          await flush();
+          for (const g of groups) if (g.flags && again.some((fn) => fn >= g.first && fn <= g.last)) g.flags = await flagsOf(g);
+        }
+      }
       const held = [];
       if (!careful) for (const fn of list) { if (frames.has(fn)) await write(fn); }
       else {
@@ -1764,7 +1837,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       savingAll.current = false;
       setPending((n) => n - 1);
     }
-  }, [current, frame, boxes, duplicates, scenes, save, saveMany, log, say, split, info, currentExperiment, keepHolds, noteDoubts, seen, waitingOf]);
+  }, [current, frame, boxes, duplicates, scenes, save, saveMany, log, say, split, info, currentExperiment, keepHolds, noteDoubts, seen, waitingOf, dataOf, forget]);
 
   // edits
   // carry the label changes of frame `from` to the next frames of its scene: each changed fly is followed by its
@@ -1779,18 +1852,24 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     (async () => {
       let last = from;
       for (let n = from + 1; n < end && live.size; n += 1) {
-        let d;
-        try { d = await dataOf(n).promise; } catch { break; }
+        // only where the fragments are in it is read here, which no correction changes: its boxes as they were do
+        let d = datas.current.get(n)?.value ?? outdated.current.get(n);
+        if (!d) try { d = await dataOf(n).promise; } catch { break; }
         if (gen !== carryGen.current) return;
-        if (d.saved) break;
-        const base = edits.current.get(n)?.boxes ?? d.boxes;
+        if (d.saved || annotatedRef.current.has(n)) break;
+        const entry = edits.current.get(n);
+        const base = entry ? editedBoxes(entry, d.boxes, d, splitsOf(d.chunk)) : d.boxes;
         const frags = keysOf(base, d.machine, n, splitsOf(d.chunk));
         for (const f of [...live.keys()]) if (!frags.includes(f)) live.delete(f);
         if (!live.size) break;
-        edits.current.set(n, { boxes: applyLabels(base, frags, live, from), from, swaps: edits.current.get(n)?.swaps || d.swaps });
+        edits.current.set(n, { from, swaps: entry?.swaps || d.swaps, layers: [...(entry?.layers || []), { labels: new Map(live), from }] });
         last = n;
         // the frame open (reached before the carry): its boxes too, unless edited there
-        if (n === currentRef.current && !undo.current.length) setBoxes(edits.current.get(n).boxes);
+        if (n === currentRef.current && shownRef.current?.fn === n && shownRef.current.boxes === boxesRef.current && frameRef.current?.frame_number === n) {
+          const boxesNow = composeRef.current(n, frameRef.current);
+          shownRef.current = { fn: n, boxes: boxesNow };
+          setBoxes(boxesNow);
+        }
         if ((n - from) % 10 === 0) setEditsVersion((v) => v + 1);
       }
       setEditsVersion((v) => v + 1);
@@ -1871,10 +1950,11 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     if (leftBoxes.current.has(fn)) return leftBoxes.current.get(fn);
     const known = datas.current.get(fn)?.value;
     if (known) return composeRef.current(fn, known);
-    if (edits.current.has(fn)) return edits.current.get(fn).boxes;
-    const v = unwrap((await api.get(`/api/annotate/frame/${fn}`, { params: proposalParams.current })).data);
+    // dropped by a save on its way: what it will be, so after that save
+    const v = outdated.current.has(fn) ? await dataOf(fn).promise
+      : unwrap((await api.get(`/api/annotate/frame/${fn}`, { params: proposalParams.current })).data);
     return composeRef.current(fn, v);
-  }, []);
+  }, [dataOf]);
   const plain = ({ x0, y0, x1, y1, label, track, fragment }) => ({ x0, y0, x1, y1, label, ...(track ? { track } : {}), ...(fragment != null ? { fragment } : {}) });
   // P: the boxes of the frame just before this one
   const copyPrevious = useCallback(async () => {
@@ -1935,7 +2015,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       let target;
       try { target = await boxesOfFrame(k); } catch (err) { say('error', `Frame ${k}: ${errorOf(err)}`); break; }
       const r = replaceInRegion(target, source, region);
-      edits.current.set(k, { boxes: r.boxes, from: fn, kind: 'copy', swaps: edits.current.get(k)?.swaps || datas.current.get(k)?.value?.swaps });
+      const entry = edits.current.get(k);
+      edits.current.set(k, { from: fn, kind: 'copy', swaps: entry?.swaps || datas.current.get(k)?.value?.swaps, layers: [...(entry?.layers || []), { region, source }] });
       if (leftBoxes.current.has(k)) leftBoxes.current.set(k, r.boxes);
       replaced += r.replaced;
       if (r.cleared.length) cleared.push(`${k} (${r.cleared.join(', ')})`);
@@ -1997,7 +2078,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     jumping.current = true;
     try {
       let saved = '';
-      if (dirty && frame?.frame_number === fn && !waits()) {
+      if (dirty && frame?.frame_number === fn && !waits() && (undo.current.length > 0 || onScreen === fn)) {
         if (duplicates.length) { log('warning', `Frame ${fn}: local identity ${duplicates.join(', ')} is on two boxes. Fix it (or Ctrl+Z) before leaving the frame`); return; }
         if (!await save(fn, boxes)) return;
         saved = ` (your changes to frame ${fn} are saved)`;
@@ -2011,7 +2092,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     } catch (err) {
       say('error', `Next uncertain: ${errorOf(err)}`);
     } finally { jumping.current = false; }
-  }, [canUncertain, info, currentScene, current, dirty, frame, duplicates, boxes, save, say, log, waits]);
+  }, [canUncertain, info, currentScene, current, dirty, frame, duplicates, boxes, save, say, log, waits, onScreen]);
 
   // the frame ← / → would open from fn (across scenes, as stepFrame)
   const neighbour = useCallback((fn, d) => {
@@ -2359,9 +2440,10 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
           const waiting = [...edits.current.keys()].filter((fn) => fn !== current).sort((x, y) => x - y);
           if (!waiting.length) return null;
           const copies = waiting.filter((fn) => edits.current.get(fn)?.kind === 'copy').length;
+          const failed = waiting.filter((fn) => edits.current.get(fn)?.kind === 'failed').length;
           const list = waiting.slice(0, 40).map((fn) => fn.toLocaleString()).join(', ') + (waiting.length > 40 ? ', …' : '');
           return (
-            <span className="bx-unsaved" title={`Not saved yet: ${list}. ${copies ? `${copies} with a region copied forward (C), ` : ''}${waiting.length - copies} with labels carried from an earlier frame. Each is saved when you open it and leave it, or all at once with Save all (Ctrl+S)`}>
+            <span className="bx-unsaved" title={`Not saved yet: ${list}. ${copies ? `${copies} with a region copied forward (C), ` : ''}${failed ? `${failed} changed by you, the save failed. ` : ''}${waiting.length - copies - failed} with labels carried from an earlier frame. Each is saved when you open it and leave it, or all at once with Save all (Ctrl+S)`}>
               ● {waiting.length} other frame{waiting.length === 1 ? '' : 's'} not saved
               <button onClick={() => go(waiting[0])} title={`Open frame ${waiting[0].toLocaleString()}, the first of them`}>Open first</button>
               <button onClick={() => act('saveNow', 'button')} disabled={duplicates.length > 0} title="Save them, and the frames of the scenes opened (Ctrl+S)">Save all</button>
@@ -2532,6 +2614,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         </section>}
 
         <section className="card sl-view bx-view" data-frame={current ?? undefined} data-saving={pending} data-ready={ready && imageFn === current ? 1 : 0}
+                 data-updating={updating ? 1 : undefined}
                  data-image={imageFn === current && image ? (image instanceof HTMLImageElement ? "server" : "pack") : undefined}
                  data-boxes={ready ? (frame.fromPack ? 'pack' : 'server') : undefined}>
           <header className="card-header">
@@ -2545,7 +2628,9 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                     : 'Identities followed by position from the last frame before the scene where idtrackerai identified every fly (10 frames in a row, none jumping)'}>
                     {' '}from {frame.anchor.kind === 'saved' ? 'saved' : 'idtrackerai'} frame {frame.anchor.frame_number.toLocaleString()}
                   </span>)}
-                {edits.current.get(current) && (edits.current.get(current).kind === 'copy'
+                {edits.current.get(current)?.kind === 'failed'
+                  && <span className="bx-source bx-source-carried" title="Your changes to this frame, its save failed: saved again when you leave the frame">your changes, not saved yet</span>}
+                {edits.current.get(current) && edits.current.get(current).kind !== 'failed' && (edits.current.get(current).kind === 'copy'
                   ? <span className="bx-source bx-source-carried" title="Boxes of a region copied forward from an earlier frame (C): saved when you leave this frame">region from frame {edits.current.get(current).from}</span>
                   : !frame?.saved && <span className="bx-source bx-source-carried" title="Labels carried from an earlier frame: saved when you leave this frame">labels from frame {edits.current.get(current).from}</span>)}
                 <span className="ov-count"> · chunk {frame?.chunk ?? '…'}{currentScene ? ` · scene ${currentScene.start.toLocaleString()} (${current - currentScene.start + 1} of ${currentScene.length})` : ''}</span>
@@ -2633,13 +2718,22 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
               </div>
             )}
             <div className="bx-stage" ref={setStageEl}>
-            {current != null && !frame?.error && (
-              <BoxCanvas image={image} stale={stale} grey={grey} width={stageW} height={stageH} boxes={stale != null ? NO_BOXES : boxes} fragments={fragments}
+            {updating && (
+              <Updating key={`${current}-${reopen}`} text={!corrections.current.has(chunkOf(current)) ? 'Loading the boxes…'
+                : `${sending.current.size ? 'Saving' : 'Updating the boxes after'} frame ${corrections.current.get(chunkOf(current)).toLocaleString()}${sending.current.size ? ', then the boxes after it are updated…' : ' was saved…'}`} />
+            )}
+            {current != null && (
+              <BoxCanvas image={image} stale={stale ?? (ready ? null : current)} grey={grey} width={stageW} height={stageH} boxes={stale != null ? NO_BOXES : boxes} fragments={fragments}
                          regions={showRegions && stale == null ? regions : null} focus={focus} machine={stale != null ? null : frame?.machine} selected={selected} setSelected={setSelected}
                          onDraft={onDraft} onCommit={onCommit} newLabel={newLabel} showMachine={showMachine}
                          drawMode={drawMode} onDrawn={() => setDrawMode(null)} onPointer={(q) => { pointer.current = q; if (q) lastPointer.current = q; }} flash={flash} />
             )}
-            {frame?.error && <div className="qc-muted">{frame.error}</div>}
+            {current != null && (frame?.error || imageError?.fn === current) && (
+              <div className="bx-failed" role="alert">
+                {frame?.error ? `The boxes of frame ${current.toLocaleString()} could not be read: ${frame.error}` : imageError.text}
+                <button data-action="annotate-retry" onClick={() => setReloadKey((k) => k + 1)}>Retry</button>
+              </div>
+            )}
             {current == null && <div className="qc-muted">Pick a scene in the list (or → to start with the first one).</div>}
             </div>
             {current != null && (

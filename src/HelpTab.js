@@ -818,6 +818,10 @@ export default function HelpTab() {
             frames (the other box shows the fragment as <code>f65×</code>: it carries nothing). Frames, easy scenes,
             Accept easy and Pre-download all use the same choice. Since
             each frame starts from the one you saved before it, fixing a frame and pressing Enter carries the fix on. Fix what is wrong, then <Key>Enter</Key> saves the frame and opens the next one (<Key>Ctrl</Key>+<Key>S</Key>, <b>Save all</b>, stays here and saves this frame and every frame of each scene you opened in this session, as each would open: its proposal with the labels and tracks carried into it. Frames of scenes you never opened are left alone, and where split flies may have swapped, the frames wait until you have checked it). Closing or reloading the page while something is not saved yet makes the browser ask first. The experiment picker is grayed out while saves are on their way, and loading another experiment with annotations not saved yet asks first (they would be dropped).
+            After a correction, the frames that follow from it are proposed again before they are shown: until then the frame says
+            <i>Updating the boxes after frame N was saved…</i>, has no boxes, and Enter saves nothing there. If the boxes or the image
+            cannot be read, the frame says why and <b>Retry</b> asks again. If a save fails, a message on the frame says so and
+            your changes stay in this page (<i>● 1 other frame not saved</i>, next to the save status): Save all tries again.{' '}
             Edits are also saved when you leave the frame; a proposal you did not touch is not. Saved frames turn green in the
             strip above the image and count as validated.
           </p>

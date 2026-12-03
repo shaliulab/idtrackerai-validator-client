@@ -125,6 +125,7 @@ export class Pack {
     this.after = new Map();      // chunk -> [frame, seq]: continuity proposals after frame changed
     this.chunkStale = new Map(); // chunk -> seq: every frame changed
     this.allStale = 0;           // seq of the last "everything changed" (boxes cleared): until the status is read again
+    this.holds = new Set();      // saves on their way: {chunk, from, fn}, the frames they change are not read from here
     this.seq = 1;
     this.videoOk = supportsVideo();
     this.gzipOk = supportsGzip();
@@ -198,18 +199,32 @@ export class Pack {
     return p;
   }
 
+  // a save on its way changes frame `fn` and (from) those of the chunk after it: what is kept of them is not used until it
+  // is answered and they are marked stale, also when the chunk's data is fetched in between. Returns the release
+  hold(chunk, from, fn = null) {
+    const h = { chunk, from, fn };
+    this.holds.add(h);
+    return () => this.holds.delete(h);
+  }
+
+  held(chunk, fn) {
+    for (const h of this.holds) if (h.chunk === chunk && (h.fn != null ? h.fn === fn : fn > h.from)) return true;
+    return false;
+  }
+
   // the frame's /api/annotate/frame answer as fetched, or null (not in the pre-download, or changed since)
   frameData(fn) {
     const c = this.frameChunk.get(fn);
     if (c == null || this.allStale) return null;
     const d = this.data.get(c);
     const s = this.byChunk?.get(c);
-    if (!d || !this.gzipOk || (s && s.sig !== d.sig) || this.stale.has(fn) || this.chunkStale.has(c)) return null;
+    if (!d || !this.gzipOk || (s && s.sig !== d.sig) || this.stale.has(fn) || this.chunkStale.has(c) || this.held(c, fn)) return null;
     const after = this.after.get(c);
     return this.parsedOf(c).then((p) => {
       const v = p.frames[String(fn)];
-      if (!v || this.stale.has(fn) || this.chunkStale.has(c) || this.allStale) return null;
-      if (after && fn > after[0] && isContinuity(v.source)) return null;
+      if (!v || this.stale.has(fn) || this.chunkStale.has(c) || this.allStale || this.held(c, fn)) return null;
+      const now = this.after.get(c);
+      if ((after && fn > after[0]) || (now && fn > now[0])) { if (isContinuity(v.source)) return null; }
       return { ...v, fromPack: true };
     }, () => null);
   }
