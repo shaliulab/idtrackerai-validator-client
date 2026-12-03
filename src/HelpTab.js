@@ -849,8 +849,10 @@ export default function HelpTab() {
             fetches only what is missing; <b>Clear</b> deletes it from this browser. It stays after reloading the page.
             The boxes kept are those of the Proposal chosen (v1, v2, v2 with merged flies split): changing it fetches that one's boxes again (the
             images are shared). Saves still go to the server at once. A save that changes other frames (the continuity proposals after it,
-            labels carried by fragment) makes those frames come from the server again; another person's saves make their
-            chunks be fetched again when the tab is opened. The images need a browser with WebCodecs (Chrome, Edge,
+            labels carried by fragment) makes those frames come from the server until, a few seconds later, the chunk's boxes are
+            made and fetched again by themselves; another person's saves make their chunks be fetched again when the tab is
+            opened. Writing the validated tables does not change the boxes: what was fetched is still used. The boxes fetched
+            with v1.11.1 or before are made again once: press Pre-download again (about 2 minutes, the images stay). The images need a browser with WebCodecs (Chrome, Edge,
             recent Firefox / Safari); without it only the boxes are kept. <b>⇩ Preload scene</b> keeps the JPEGs of one
             scene for this session only.
           </p>

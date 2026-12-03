@@ -340,6 +340,9 @@ const findRegions = (boxes, fragments, frame, prevBoxes, duplicates) => {
 const CACHE_FRAMES = 80;      // frames kept in the browser (images + boxes)
 const PREFETCH_AHEAD = 30;    // frames loaded ahead in ← / → order
 const PREFETCH_BEHIND = 6;
+const ASK_MAX = 60;           // frames whose boxes are asked for in one request (the server answers after ~0.1 s with those it has)
+const ASK_OPEN = 8;           // the open frame and the ones after it, when it is not in the request going on
+const ASK_SPAN = 100;         // frames of one request are at most this far after its first
 const FILTERS = [['todo', 'To do'], ['easy', '◆ Easy'], ['flagged', '⚑ Flagged'], ['all', 'All'], ['done', 'Done']];
 const EASY_TIP = 'Easy: from the last frame before it with every fly identified, the continuity proposal follows each fly by position, agreeing with idtrackerai wherever it identified one, and the only flies missing are kept at a notch. Accepting each frame’s proposal (Enter) should do: check the ! boxes at the notches';
 const UNDO_DEPTH = 100;
@@ -902,7 +905,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const skippedEl = useRef(null);
   useEffect(() => { if (skippedNote) skippedEl.current?.scrollIntoView({ block: 'center' }); }, [skippedNote]);   // phones: the button is below the frame
   const proposalParams = useRef({});
-  proposalParams.current = { continuity: cont, split: split ? 1 : 0 };
+  // (the same object while the choice is: what the requests for boxes are put together by)
+  if (proposalParams.current.continuity !== cont || proposalParams.current.split !== (split ? 1 : 0)) proposalParams.current = { continuity: cont, split: split ? 1 : 0 };
   const contRef = useRef(cont);
   contRef.current = cont;
   const easyParams = useRef({});     // only what was chosen: else the server's defaults
@@ -930,6 +934,14 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       .catch((err) => { setInfo(null); log('error', `Annotate: ${errorOf(err)}`); })
       .finally(() => setLoading(false));
   }, [log]);
+
+  // only the easy scenes, while they are being classified (the whole answer is megabytes)
+  const fetchEasy = useCallback(() => {
+    const forExperiment = fetchedFor.current;
+    return api.get('/api/annotate/scenes', { params: { ...easyParams.current, only: 'easy' } })
+      .then((r) => { const { easy } = unwrap(r.data); setInfo((old) => (old && old.forExperiment === forExperiment ? { ...old, easy } : old)); })
+      .catch(() => setInfo((old) => old && { ...old }));      // asked again
+  }, []);
 
   const fetchedFor = useRef(null);
   useEffect(() => {
@@ -994,6 +1006,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   }, [scenes, sceneK]);
   const currentScene = current != null ? sceneOf(current) : null;
   useEffect(() => { if (currentScene) worked.current.add(currentScene.k); }, [currentScene]);
+  useEffect(() => { if (packRef.current && current != null && Number.isFinite(chunkOf(current))) packRef.current.at = chunkOf(current); }, [current, chunkOf, info]);
 
   // Frames already loaded or loading: fn -> {promise, value}. Images never change; a frame's boxes do (saved,
   // proposals made again), so its entry is dropped then. Reading the video forward is cheap and a jump costs a
@@ -1049,11 +1062,49 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     }
     return cached(images.current, fn, serverImage);
   }, [cached, serverImage]);
-  const serverData = useCallback((n) => queue.current.then(() => api.get(`/api/annotate/frame/${n}`, { params: proposalParams.current, timeout: ANSWER_MS })).then((r) => unwrap(r.data)), []);  // after the saves sent
+  // Boxes asked of the server, many frames a request (one request a frame cost more than making its boxes): asks holds
+  // those whose turn has come, the first asked first but the open frame before any. Each waits for the saves sent before
+  // it was asked (their answers are in what it gets) and is answered by a request sent after it.
+  const asks = useRef([]);                          // [{n, params, experiment, resolve, reject}]
+  const asking = useRef({ ahead: false, open: false });
+  const sendAsks = useCallback(() => {
+    const lane = (which) => {
+      const open = currentRef.current;
+      if (asking.current[which] || !asks.current.length || (which === 'open' && !asks.current.some((a) => a.n === open))) return;
+      const { params, experiment } = asks.current.find((a) => a.n === open) || asks.current[0];
+      const mine = asks.current.filter((a) => a.params === params && a.experiment === experiment);
+      const wanted = [...new Set([...mine.filter((a) => a.n === open), ...mine].map((a) => a.n))];
+      // (frames before it and other scenes' can take long, followed from elsewhere: they have requests of their own)
+      const frames = wanted.filter((n) => n >= wanted[0] && n <= wanted[0] + ASK_SPAN).slice(0, which === 'open' ? ASK_OPEN : ASK_MAX);
+      const sent = mine.filter((a) => frames.includes(a.n));
+      asks.current = asks.current.filter((a) => !sent.includes(a));
+      asking.current[which] = true;
+      api.get('/api/annotate/boxes', { params: { ...params, experiment, frames: frames.join(',') }, timeout: ANSWER_MS })
+        .then((r) => {
+          const got = unwrap(r.data).frames;
+          asks.current = [...sent.filter((a) => !got[a.n]), ...asks.current];     // no time left for them: asked again
+          for (const a of sent) if (got[a.n]) a.resolve(got[a.n]);
+        }, (err) => {
+          // the server could not make the first frame's: the others are asked for without it. No answer: none has one
+          const one = err?.response?.status === 500;
+          asks.current = [...(one ? sent.filter((a) => a.n !== frames[0]) : []), ...asks.current];
+          for (const a of sent) if (!one || a.n === frames[0]) a.reject(err);
+        })
+        .finally(() => { asking.current[which] = false; sendRef.current(); });
+    };
+    lane('ahead');
+    lane('open');      // the open frame does not wait for the answer of those being loaded ahead
+  }, []);
+  const sendRef = useRef(sendAsks);
+  const serverData = useCallback((n) => queue.current.then(() => new Promise((resolve, reject) => {     // after the saves sent
+    asks.current.push({ n, params: proposalParams.current, experiment: fetchedFor.current, resolve, reject });
+    queueMicrotask(sendRef.current);
+  })), []);
   const dataOf = useCallback((fn) => cached(datas.current, fn, (n) => {
     const p = packRef.current;
     const kept = () => p?.frameData(n);
-    const fromPack = () => { const k = kept(); return k ? k.then((v) => v || serverData(n)) : serverData(n); };
+    const ask = () => (p ? Promise.race([serverData(n), p.onceVerified(n)]) : serverData(n));
+    const fromPack = () => { const k = kept(); return k ? k.then((v) => v || ask()) : ask(); };
     return p && !p.loaded ? p.ready.then(fromPack) : fromPack();
   }, DATA_CACHE), [cached, serverData]);
   const forget = useCallback((fn) => { if (fn == null) datas.current.clear(); else datas.current.delete(fn); }, []);
@@ -1202,7 +1253,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         log('info', `Frame ${fn}: ${pairs} written in ${d.changed.length} saved frame${d.changed.length === 1 ? '' : 's'} of chunk ${chunk}`);
       })
       .catch((err) => log('error', `Frame ${fn}: the saved frames of chunk ${chunk} were not relabelled: ${errorOf(err)}`))
-      .finally(() => { settled?.(); setPending((n) => n - 1); });
+      .finally(() => { settled?.(); if (settled) packRef.current?.renewSoon(chunk); setPending((n) => n - 1); });
     queue.current = p;
   }, [current, frame, carry, currentExperiment, log, splitsOf, chunkOf, dropOutdated]);
 
@@ -1480,6 +1531,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         }
         if (editsChanged) setEditsVersion((v) => v + 1);
         if (saved.length) refetchRef.current?.();
+        for (const c of changes.keys()) packRef.current?.renewSoon(c);
         if (saved.length) {
           const byFrame = new Map(saved.map((d) => [d.frame_number, d]));
           setInfo((old) => {
@@ -2042,21 +2094,37 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const [uncertain, setUncertain] = useState({ k: null, frames: new Map() });    // frame -> [why]
   const canUncertain = cont === 2 && !info?.bundle;
   const uncertainParams = (s) => ({ ...proposalParams.current, start: s.start, length: s.length });
+  // the same answer from the frames kept here, when each of the scene not saved is (the server would follow the flies again
+  // from the last sure frame, seconds when that is far back): /api/annotate/uncertain, or null: ask it
+  const keptUncertain = async (s) => {
+    const frames = [];
+    const swaps = {};
+    for (let fn = s.start; fn < s.start + s.length; fn += 1) {
+      if (annotatedRef.current.has(fn)) continue;
+      const v = datas.current.get(fn)?.value || await packRef.current?.frameData(fn);      // eslint-disable-line no-await-in-loop
+      if (!v || v.saved || !(v.source === 'continuity2' || v.source === 'solver')) return null;
+      const why = v.source === 'solver' ? v.flags : v.uncertain;
+      if (why?.length) frames.push([fn, why]);
+      if (v.source !== 'solver' && v.swaps?.length) swaps[fn] = v.swaps;
+    }
+    return { frames, swaps };
+  };
+  const askUncertain = async (s, signal) => (await keptUncertain(s)) || (signal.aborted ? null : unwrap((await api.get('/api/annotate/uncertain', { params: uncertainParams(s), signal })).data));
   useEffect(() => {
     if (!active || !canUncertain || !currentScene) { setUncertain((u) => (u.frames.size ? { k: null, frames: new Map() } : u)); return undefined; }
     let live = true;
     const s = currentScene;
+    const stop = new AbortController();      // another scene opened: its connection is free for the boxes
     const id = setTimeout(() => {
-      queue.current.then(() => (live ? api.get('/api/annotate/uncertain', { params: uncertainParams(s) }) : null))
-        .then((res) => {
-          if (!live || !res) return;
-          const d = unwrap(res.data);
+      queue.current.then(() => (live ? askUncertain(s, stop.signal) : null))
+        .then((d) => {
+          if (!live || !d) return;
           setUncertain({ k: s.k, frames: new Map(d.frames) });
           if (split) noteDoubts(d.swaps);
         })
         .catch(() => {});    // only marks: the jump says what is wrong
     }, 700);
-    return () => { live = false; clearTimeout(id); };
+    return () => { live = false; clearTimeout(id); stop.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, canUncertain, currentScene?.k, currentScene?.start, info?.experiment, info?.annotated, cont, split]);
   const marks = currentScene && uncertain.k === currentScene.k ? uncertain.frames : null;
@@ -2084,7 +2152,9 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         saved = ` (your changes to frame ${fn} are saved)`;
       }
       await queue.current;
-      const found = unwrap((await api.get('/api/annotate/uncertain', { params: { ...uncertainParams(s), after: fn } })).data).frames;
+      const kept = await keptUncertain(s);
+      const found = kept ? kept.frames.filter(([f]) => f > fn)
+        : unwrap((await api.get('/api/annotate/uncertain', { params: { ...uncertainParams(s), after: fn } })).data).frames;
       if (currentRef.current !== fn) return;      // moved meanwhile
       if (!found.length) { say('info', `No uncertain frame left in this scene after frame ${fn}${saved}`); return; }
       const [next, why] = found[0];
@@ -2123,8 +2193,15 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         // a scene being preloaded: its images come from the preload (one reader on the server: two positions
         // read in turn would seek each time)
         const pr = preloadRange.current;
-        if (pr && fn >= pr[0] && fn < pr[1] && (kind === 'data' || !blobUrls.current.has(fn))) continue;
-        try { await (kind === 'image' ? imageOf(fn) : dataOf(fn)).promise; } catch { /* shown when opened */ }
+        const preloaded = (f) => pr && f >= pr[0] && f < pr[1];
+        if (kind === 'data') {     // the boxes of many frames come in one answer
+          const some = [fn];
+          while (some.length < ASK_MAX && prefetchPlan.current.data.length) some.push(prefetchPlan.current.data.shift());
+          await Promise.allSettled(some.filter((f) => !preloaded(f)).map((f) => dataOf(f).promise));
+          continue;
+        }
+        if (preloaded(fn) && !blobUrls.current.has(fn)) continue;
+        try { await imageOf(fn).promise; } catch { /* shown when opened */ }
       }
       prefetching.current[kind] = false;
     })();
@@ -2366,13 +2443,13 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
 
   // the unsure chunk boundaries are checked in the background (slow on a cold disk): ask again until they are in
   const boundariesPending = !!info && info.source && info.source.boundaries === null;
-  // so are the easy scenes (minutes): ask again every 15 s
+  // so are the easy scenes (minutes)
   const easyPending = !!info?.easy?.pending;
   useEffect(() => {
     if (!active || !(boundariesPending || easyPending)) return undefined;
-    const timer = setTimeout(fetchInfo, boundariesPending ? 5000 : 15000);
+    const timer = setTimeout(boundariesPending ? fetchInfo : fetchEasy, 5000);
     return () => clearTimeout(timer);
-  }, [active, boundariesPending, easyPending, info, fetchInfo]);
+  }, [active, boundariesPending, easyPending, info, fetchInfo, fetchEasy]);
 
   // an integration started before this page was loaded (the console follows it again)
   const runningIntegration = integrating || info?.integrating || null;

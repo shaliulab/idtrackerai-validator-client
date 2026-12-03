@@ -4,7 +4,8 @@
 //
 // What is kept per experiment and chunk (store `video`: index + Blob of the stream; store `data`: sig + Blob of the
 // gzip) is used while it is what the server has now: the stream's `vkey` (frames + encoding), the data's `sig`
-// (database, scene_qc.csv, solver run, the chunk's saved frames). Saves made here mark the frames they change as
+// (the chunk's tracking in the database, scene_qc.csv, solver run, the chunk's saved frames; null while the server has not
+// read the tracking since the database was written: the frames are then asked for). Saves made here mark the frames they change as
 // stale (markStale / staleChunk / staleAfter, called where AnnotateTab drops its cached boxes): those are read from
 // the server as before; the chunk's data is fetched again the next time the status is read (refresh).
 // The frame data holds the continuity proposals of one tracker version (the Annotate tab's proposal choice, `continuity`
@@ -15,6 +16,8 @@ import api from './api';
 const DB_NAME = 'fh-annotate-pack';
 const DATA_CHUNKS = 6;       // chunks of frame data parsed in memory
 const PARALLEL = 3;          // chunks downloaded at once
+const RENEW_MS = 1200;       // a corrected chunk's data is fetched again after this without another correction
+const CHECK_MS = 3000;       // the status is read again after this while the server checks the kept data
 
 let dbPromise = null;
 function openDb() {
@@ -131,6 +134,10 @@ export class Pack {
     this.gzipOk = supportsGzip();
     this.run = null;             // the download going on: {cancelled, ...progress}
     this.loaded = false;         // what IndexedDB holds is listed
+    this.at = null;              // the chunk the person is in: its data first
+    this.verifying = new Map();      // chunk -> promise
+    this.renew = new Set();      // chunks to fetch again after a correction (renewSoon)
+    this.closed = false;
     this.ready = this.load();
   }
 
@@ -156,16 +163,17 @@ export class Pack {
   // the status of now (which chunks are built, their vkey / sig): kept data with another sig is fetched again
   async refresh({ refetch = true } = {}) {
     const startSeq = this.seq;
-    const r = await api.get('/api/annotate/pack', { params: this.params });
+    clearTimeout(this.again);
+    const r = await api.get('/api/annotate/pack', { params: { ...this.params, ...(this.at != null ? { first: this.at } : {}) } });
     this.status = r.data;
     this.byChunk = new Map(r.data.chunks.map((c) => [c.chunk, c]));
     if (this.allStale && this.allStale < startSeq) this.allStale = 0;
     this.onChange();
     if (refetch && !this.run) {
-      const old = [...this.data.entries()].filter(([c, d]) => { const s = this.byChunk.get(c); return s && s.built && s.sig !== d.sig; });
-      for (const [c] of old) {
-        try { await this.fetchData(c); } catch { /* kept stale: frames come from the server */ }
-      }
+      // the database was written since: the server is reading whether the chunks' tracking changed (sig null until then)
+      if (r.data.checking && !this.closed) this.again = setTimeout(() => this.refresh().catch(() => {}), CHECK_MS);
+      for (const [c, d] of this.data) { const x = this.byChunk.get(c); if (x?.built && x.sig && x.sig !== d.sig) this.renew.add(c); }
+      this.renewNow();
     }
     return r.data;
   }
@@ -212,13 +220,15 @@ export class Pack {
     return false;
   }
 
-  // the frame's /api/annotate/frame answer as fetched, or null (not in the pre-download, or changed since)
+  // the frame's /api/annotate/frame answer as fetched, or null (not in the pre-download, or changed since: also while the
+  // server has not said yet what it has now, the page just opened)
   frameData(fn) {
     const c = this.frameChunk.get(fn);
     if (c == null || this.allStale) return null;
     const d = this.data.get(c);
     const s = this.byChunk?.get(c);
-    if (!d || !this.gzipOk || (s && s.sig !== d.sig) || this.stale.has(fn) || this.chunkStale.has(c) || this.held(c, fn)) return null;
+    if (s && !s.sig) this.verify(c);
+    if (!d || !this.gzipOk || !s || s.sig !== d.sig || this.stale.has(fn) || this.chunkStale.has(c) || this.held(c, fn)) return null;
     const after = this.after.get(c);
     return this.parsedOf(c).then((p) => {
       const v = p.frames[String(fn)];
@@ -227,6 +237,25 @@ export class Pack {
       if ((after && fn > after[0]) || (now && fn > now[0])) { if (isContinuity(v.source)) return null; }
       return { ...v, fromPack: true };
     }, () => null);
+  }
+
+  // the server has not read yet whether the tracking of this chunk changed since the database was written: it does now, and
+  // the rest of the chunk's frames come from here
+  verify(chunk) {
+    const s = this.byChunk?.get(chunk);
+    if (!s || s.sig || !s.built || !this.data.has(chunk) || this.verifying.has(chunk)) return;
+    const seq = this.seq++;
+    this.verifying.set(chunk, api.get(`/api/annotate/pack/${chunk}/sig`, { params: this.params }).then((r) => {
+      const now = this.byChunk.get(chunk);
+      // (a save answered meanwhile marked what it changed)
+      if (now && !now.sig && seq > this.allStale) { now.sig = r.data.sig; this.onChange(); }
+    }).catch(() => {}).finally(() => this.verifying.delete(chunk)));
+  }
+
+  // the kept boxes of a frame whose chunk is being checked, when they turn out to be those of now (else never answers)
+  onceVerified(fn) {
+    const checked = this.verifying.get(this.frameChunk.get(fn));
+    return new Promise((resolve) => { checked?.then(() => this.frameData(fn))?.then((v) => { if (v) resolve(v); }); });
   }
 
   // -- what saves change (AnnotateTab calls these where it drops its cached boxes) ------------------------------
@@ -273,6 +302,29 @@ export class Pack {
     const s = this.byChunk?.get(chunk);
     if (s) s.sig = sig;     // as fetched: saves made since are marked stale here
     return blob.size;
+  }
+
+  // a correction changed the chunk: its data is made and fetched again once no other came for RENEW_MS. The frames next
+  // to the corrected one are asked for at once; this is for the scenes further on (thousands of frames to follow)
+  renewSoon(chunk) {
+    if (!this.data.has(chunk) || this.closed) return;
+    this.renew.add(chunk);
+    clearTimeout(this.renewing);
+    this.renewing = setTimeout(() => this.renewNow(), RENEW_MS);
+  }
+
+  // the chunks of `renew`, one at a time (a browser has 6 connections to the server: the boxes asked for would wait for
+  // one), the one the person is in first
+  async renewNow() {
+    if (this.renewBusy || this.run) return;     // (the download fetches what changed itself)
+    this.renewBusy = true;
+    while (this.renew.size && !this.closed && !this.run) {
+      const c = this.renew.has(this.at) ? this.at : this.renew.values().next().value;
+      this.renew.delete(c);
+      try { await this.fetchData(c); } catch { /* its frames come from the server */ }
+    }
+    this.renewBusy = false;
+    this.onChange();
   }
 
   // what is kept here of `chunks` (stream of now, data of now)
@@ -411,6 +463,9 @@ export class Pack {
   }
 
   close() {
+    this.closed = true;
+    clearTimeout(this.again);
+    clearTimeout(this.renewing);
     this.cancel();
     dropInWorker(this.experiment);
   }
