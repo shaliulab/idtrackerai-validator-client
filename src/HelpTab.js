@@ -903,6 +903,21 @@ export default function HelpTab() {
             If the check does not work it says so, and you choose too.
           </p>
           <p>
+            <b>Video of doubtful scenes</b> makes a video of the places most worth looking at, worst first: possible swaps in the
+            tables (the QC tab's check), what Check labels finds in your saved boxes, flies that were one blob and came apart, and
+            uncertain proposals. Places close together are one scene. They are ordered by how likely a mistake is there and how long
+            it would last. Choose how many scenes (20) and, if you want, a ZT range; the expected length is shown before you start.
+            Each scene plays in slow motion and holds just before and just after the doubtful moment; the line below says what is
+            doubtful. Boxes a person saved have a full line, proposals nobody saved a <b>dotted</b> one. If the validated tables give
+            the flies other names than the boxes of now, both are shown: tables left, boxes right.
+          </p>
+          <ul>
+            <li>Click a scene in the list to see it; <b>Frame …</b> opens it in this tab (the video opens again where it was). <b>Fine</b> keeps a place out of the next videos, and out of Check labels, until its boxes change.</li>
+            <li>It is only made when you ask, on the server, one at a time and at low priority; you can close the window and go on working. A video of 20 scenes takes between 10 minutes and an hour, depending on how busy the server is. Nothing in the experiment is changed.</li>
+            <li>When boxes are saved or the tables are written afterwards, it is marked <b>outdated</b>: it shows how it was. Old videos are deleted when they take too much room, so download what you want to keep.</li>
+            <li>It shows what the checks doubt. A mistake none of them notices is not in it, and a scene in it is often right.</li>
+          </ul>
+          <p>
             <b>Integrate</b> runs <code>integrate-human-annotations --source validator</code> over a ZT range. Without one it covers
             every tracked chunk, so the end of the recording is not left out when your last saved frame is earlier; tick
             <b>Annotated only</b> to integrate only from the first to the last frame you saved. While it runs, <b>■ Stop</b> kills it

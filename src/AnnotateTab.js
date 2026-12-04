@@ -21,6 +21,7 @@ import PreDownload from './PreDownload';
 import { Pack, isContinuity } from './annotatePack';
 import AcceptEasy from './AcceptEasy';
 import LabelCheck from './LabelCheck';
+import ConflictVideo from './ConflictVideo';
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const errorOf = (err) => err.response?.data?.error || (err.code === 'ERR_NETWORK' ? 'the server could not be reached'
@@ -919,7 +920,10 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   acceptOpenRef.current = acceptOpen;
   const [labelCheck, setLabelCheck] = useState(null);     // Check labels (LabelCheck.js): {mode: 'check' | 'integrate'}
   const labelCheckOpen = useRef(false);                   // its dialog (not its bar above the frame) has the keyboard
-  useEffect(() => { setLabelCheck(null); }, [currentExperiment]);
+  const [conflictVideo, setConflictVideo] = useState(false);     // Video of doubtful scenes (ConflictVideo.js)
+  const conflictVideoOpen = useRef(false);
+  conflictVideoOpen.current = conflictVideo;
+  useEffect(() => { setLabelCheck(null); setConflictVideo(false); }, [currentExperiment]);
 
   const fetchInfo = useCallback(() => {
     setLoading(true);
@@ -2353,7 +2357,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   useEffect(() => {
     if (!active) return undefined;
     const onKey = (e) => {
-      if (acceptOpenRef.current || labelCheckOpen.current) return;    // the review of easy scenes / the label check has the keyboard
+      if (acceptOpenRef.current || labelCheckOpen.current || conflictVideoOpen.current) return;    // a dialog has the keyboard
       const t = e.target;
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName)) {
         // a ticked checkbox or a number box (N frames, ZT…) keeps the keyboard: letters are still the tab's
@@ -2590,6 +2594,12 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
           <button onClick={() => setLabelCheck({ mode: 'check' })} disabled={!doneFrames} data-action="label-check"
                   title="Look in the saved frames for flies that trade labels and for flies with two labels, which Integrate would write as they are. Nothing is changed">
             Check labels
+          </button>
+        )}
+        {!info?.bundle && (
+          <button onClick={() => setConflictVideo(true)} data-action="conflict-video"
+                  title="Watch the places of this experiment that are most doubtful (possible swaps, Check labels, merged flies, uncertain proposals), worst first, in one video. It is made when you ask for it; nothing is changed">
+            Video of doubtful scenes
           </button>
         )}
         {runningIntegration ? (
@@ -2966,6 +2976,11 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
           </div>}
         </section>
       </div>
+      {conflictVideo && (
+        <ConflictVideo experiment={currentExperiment} zt0={zt0} unsaved={Boolean(dirty) || edits.current.size > 0} settle={() => queue.current}
+                       onOpenFrame={(fn) => go(fn, scenes.find((x) => fn >= x.start && fn < x.start + x.length)?.k)}
+                       onClose={() => setConflictVideo(false)} />
+      )}
       {acceptOpen && (
         <AcceptEasy experiment={currentExperiment} info={info} scenes={scenes} cont={cont} split={split} zt0={zt0}
                     onClose={() => setAcceptOpen(false)}
