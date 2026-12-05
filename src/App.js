@@ -39,6 +39,7 @@ const VIEWER_STACK_QUERY = '(max-width: 1100px) and (orientation: portrait)';
 // Loaded (with hls.js) off the viewer's critical path.
 const EthogramViewer = lazy(() => import('./EthogramViewer'));
 const LegValidator = lazy(() => import('./LegValidator'));
+const ReviewTab = lazy(() => import('./ReviewTab'));
 const DataCollectorTab = lazy(() => import('./DataCollectorTab'));
 
 // ── Theme tokens ──────────────────────────────────────────────────────────
@@ -802,11 +803,21 @@ function App() {
   // ?tab=proboscis_extension&experiment=<name>&fly=<identity or fly id>[&burst=<burst_id>]: the PE tab
   // on that fly and burst (server links.py pe_url; pe_composition.py records the video button from it)
   const [peRequest, setPeRequest] = useState(null);   // { fly, burstId, nonce }
+  // ?tab=review[&set=<id>][&item=<id>]: the Review clips tab on that item (no experiment is loaded)
+  const [reviewRequest, setReviewRequest] = useState(null);   // { set, item, nonce }
+  const [reviewSeen, setReviewSeen] = useState(false);
+  useEffect(() => { if (activeTab === 'review') setReviewSeen(true); }, [activeTab]);
   const linkHandled = useRef(false);
   useEffect(() => {
     if (linkHandled.current) return;
     linkHandled.current = true;
     const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'review') {
+      window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+      setReviewRequest({ set: params.get('set'), item: params.get('item'), nonce: Date.now() });
+      setActiveTab('review');
+      return;
+    }
     if (['proboscis_extension', 'pe'].includes(params.get('tab'))) {
       const experiment = params.get('experiment');
       const flyParam = params.get('fly') ?? params.get('identity');
@@ -961,6 +972,7 @@ function App() {
         <Tab id="ethoscope" activeTab={activeTab} setActiveTab={setActiveTab} disabled={!ethoscopeAvailable}>Ethoscope</Tab>
         <Tab id="qc" activeTab={activeTab} setActiveTab={setActiveTab} shortcut="Ctrl+4" disabled={noDatabase || bundleOnly}>QC</Tab>
         <Tab id="annotate" activeTab={activeTab} setActiveTab={setActiveTab} disabled={noDatabase}>Annotate</Tab>
+        <Tab id="review" activeTab={activeTab} setActiveTab={setActiveTab}>Review clips</Tab>
         <Tab id="drive_exchange" activeTab={activeTab} setActiveTab={setActiveTab}>Drive exchange</Tab>
         <Tab id="pose" activeTab={activeTab} setActiveTab={setActiveTab} shortcut="Ctrl+5" disabled={noDatabase || bundleOnly || missingTab('pose')}>Pose</Tab>
         <Tab id="sleap_labels" activeTab={activeTab} setActiveTab={setActiveTab} disabled={noDatabase || bundleOnly || missingTab('sleap_labels')}>SLEAP labels</Tab>
@@ -1137,6 +1149,15 @@ function App() {
             request={peRequest}
         />
       </div>
+
+      {/* Review clips: the items of a review set (proposed corrections, redone crops…), clip by clip, OK / Not OK (mounted when first shown) */}
+      {(activeTab === 'review' || reviewSeen) && (
+        <div className="tab-panel" style={{ display: activeTab === 'review' ? 'block' : 'none' }}>
+          <Suspense fallback={<div style={{ padding: 12 }}>Loading…</div>}>
+            <ReviewTab active={activeTab === 'review'} request={reviewRequest} />
+          </Suspense>
+        </div>
+      )}
 
       {/* Leg movements: events of any fly (its own queue, not the loaded experiment) */}
       <div className="tab-panel" style={{ display: activeTab === 'leg_movements' ? 'block' : 'none' }}>

@@ -18,6 +18,7 @@ const SECTIONS = [
   { id: 'help-ethoscope', title: 'Ethoscope' },
   { id: 'help-qc', title: 'QC' },
   { id: 'help-annotate', title: 'Annotate' },
+  { id: 'help-review', title: 'Review clips' },
   { id: 'help-exchange', title: 'Drive exchange' },
   { id: 'help-pose', title: 'Pose' },
   { id: 'help-sleap', title: 'SLEAP labels' },
@@ -69,6 +70,13 @@ const SHORTCUTS = [
     ['Drag on the frame', 'Inside a box: move it; its edges or corners: resize it; outside the boxes (or right / middle drag, or Shift+drag): pan. A click outside selects no box'],
     ['Wheel / double click on the frame', 'Zoom at the pointer / the whole frame'],
     [<Key>?</Key>, 'Show or hide the list of shortcuts under the boxes table (Keyboard shortcuts; hidden at first, kept in this browser)'],
+  ]],
+  ['Review clips', [
+    [<Key>O</Key>, 'OK: the clip shows what it should (saved with the note, then the next item not reviewed opens)'],
+    [<Key>X</Key>, 'Not OK'],
+    [<><Key>←</Key> <Key>→</Key> or <Key>K</Key> <Key>J</Key></>, 'Previous / next item in the list'],
+    [<Key>N</Key>, 'Next item not reviewed'],
+    [<><Key>Space</Key> / <Key>R</Key></>, 'Play / pause the clip; play it from the start'],
   ]],
   ['Data collector', [
     ['Click on the frame (while adding a ROI)', 'Add a point; right click removes the nearest one'],
@@ -930,6 +938,29 @@ export default function HelpTab() {
             The integration's output (in the console, and <code>validator_problem_blocks.csv</code>) gives each run of frames with problems
             a link such as <code>/?tab=annotate&amp;experiment=FlyHostel1_3X_…&amp;frame=123456</code>: opening it loads that experiment
             (unless it is loaded) and shows that frame here, as the CVAT links did.
+          </p>
+        </Section>
+
+        <Section id="help-review" title="Review clips">
+          <p>
+            Goes through a <i>review set</i> one item at a time: you watch the item's clip and press <b>OK</b> or <b>Not OK</b>,
+            with an optional note. Two sets so far: the proposed corrections of the 18 lasting identity swaps of the swap scan
+            (left the validated tables now, right after the correction) and the 55 redone single-fly clips of the four 12X
+            experiments (left the crop used now, middle the new crop, right the arena with today&apos;s identities; the 20 that
+            need new predictions come first). The tab is not tied to the loaded experiment.
+          </p>
+          <p>
+            Pick the set, then optionally a group or an experiment, and a status (To review / OK / Not OK). The line under them
+            counts what was reviewed (e.g. <i>12 of 55 reviewed</i>). A clip is drawn on the server the first time it is asked for
+            (10–40 s, the item open and the next one are asked for at once); <b>Make all clips shown</b> draws the missing ones in
+            one job. With <i>next after a verdict</i> ticked, OK / Not OK open the next item not reviewed.
+          </p>
+          <p>
+            Each verdict is saved with your name and the time, per experiment, and the set&apos;s <code>verdicts.csv</code> (link in
+            the toolbar) holds the latest verdict and note of every item: what the next step (the correction, putting the redone
+            files in place) reads. Pressing again replaces the verdict; <i>history</i> lists every press, <i>clear</i> takes it back.
+            Nothing else is written: not the databases, not the annotations. On a phone the buttons are under the clip; the
+            list of items is below them. Link to an item: <code>/?tab=review&amp;set=&lt;set&gt;&amp;item=&lt;item&gt;</code>.
           </p>
         </Section>
 
