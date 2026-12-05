@@ -945,9 +945,19 @@ export default function HelpTab() {
           <p>
             Goes through a <i>review set</i> one item at a time: you watch the item's clip and press <b>OK</b> or <b>Not OK</b>,
             with an optional note. Two sets so far: the proposed corrections of the 18 lasting identity swaps of the swap scan
-            (left the validated tables now, right after the correction) and the 55 redone single-fly clips of the four 12X
-            experiments (left the crop used now, middle the new crop, right the arena with today&apos;s identities; the 20 that
+            (left the validated tables now, right after the correction, the whole arena between them) and the 55 redone
+            single-fly clips of the four 12X experiments (left the crop used now and the new crop, right the arena twice their
+            size, zoomed on the flies concerned, with today&apos;s identities and the whole arena as a small inset; the 20 that
             need new predictions come first). The tab is not tied to the loaded experiment.
+          </p>
+          <p>
+            The clips slow down early: from 1.5 s before the flies concerned first come within 3 body lengths of each other
+            (7.5 mm) until they part, they play at half real time with every frame shown, 8 times slower still around the
+            moment itself, with a pause just before and just after it. Only far from any such approach do they fast-forward
+            (the single-fly clips go through the rest of the 5 min chunk at about 43x). The speed is written at the top of
+            every frame (<i>speed 43x</i>, <i>speed 1/2x</i>, <i>HOLD</i>); the green line over the timeline of a single-fly clip
+            marks the parts played slowly. The swap scenes&apos; rows reach 4 s before the change, so their approach starts at
+            most 4 s before it.
           </p>
           <p>
             Pick the set, then optionally a group or an experiment, and a status (To review / OK / Not OK). The line under them
