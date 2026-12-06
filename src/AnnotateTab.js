@@ -731,6 +731,72 @@ class DataMap extends Map {
     super.clear();
   }
 }
+// The checks of the last integrate / save (flyhostel's integration_checks.json, /api/annotate/scenes `checks`):
+// fragments that carry more than one identity (Write validated tables refuses them) and the stretches of frames
+// where some fly has no row (a warning). A row opens its first frame.
+const conflictsText = (n) => `${n} fragment${n === 1 ? '' : 's'} with more than one identity`;
+function IntegrationChecks({ checks, current, go }) {
+  if (!checks) return null;
+  const conflicts = checks.fragment_conflicts || [];
+  const missing = checks.missing_stretches || [];
+  const more = (n, shown, file) => (n > shown ? <div className="qc-muted bx-checks-more">… {n - shown} more in {checks.files?.[file] || 'the csv files'}</div> : null);
+  return (
+    <div className="bx-checks" data-checks={checks.ok ? 'ok' : 'conflicts'}>
+      <div className={checks.ok ? 'bx-check-ok' : 'bx-check-error'} data-check="fragments">
+        {checks.ok ? '✓ One identity per fragment' : `✗ One identity per fragment: ${checks.n_fragment_conflicts} failing, Write validated tables refuses them`}
+      </div>
+      {conflicts.length > 0 && (
+        <div className="ov-scroll bx-problems-list">
+          <table className="pe-table ov-table pose-table sl-table">
+            <tbody>
+              {conflicts.map((c) => {
+                const others = c.identities.filter((i) => !i.majority);
+                const majority = c.identities.find((i) => i.majority);
+                const first = Math.min(...others.map((i) => i.first_frame));
+                return (
+                  <tr key={`${c.chunk}-${c.fragment}`} data-conflict={`${c.chunk}-${c.fragment}`}
+                      className={first === current ? 'pose-selected' : undefined} onClick={() => go(first)}
+                      title={`Chunk ${c.chunk}, fragment ${c.fragment}: local identity ${majority?.local_identity} in ${majority?.rows} frames; open the first frame of the others`}>
+                    <td className="qc-num">{first.toLocaleString()}</td>
+                    <td className="qc-muted bx-reason">
+                      chunk {c.chunk} fragment {c.fragment}: lid {majority?.local_identity} ({majority?.rows}) +{' '}
+                      {others.map((i) => `lid ${i.local_identity} (${i.rows} fr${i.first_frame === i.last_frame ? '' : `, ${i.first_frame}–${i.last_frame}`})`).join(', ')}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {more(checks.n_fragment_conflicts, conflicts.length, 'conflicts')}
+        </div>
+      )}
+      <div className={missing.length ? 'bx-check-warn' : 'bx-check-ok'} data-check="missing">
+        {missing.length
+          ? `⚠ ${checks.missing_frames.toLocaleString()} frame${checks.missing_frames === 1 ? '' : 's'} with fewer than ${checks.number_of_animals} flies, in ${checks.n_missing_stretches} stretch${checks.n_missing_stretches === 1 ? '' : 'es'}`
+          : `✓ All ${checks.number_of_animals} flies in every frame`}
+      </div>
+      {missing.length > 0 && (
+        <div className="ov-scroll bx-problems-list">
+          <table className="pe-table ov-table pose-table sl-table">
+            <tbody>
+              {missing.map((m) => (
+                <tr key={m.first_frame} data-missing={m.first_frame}
+                    className={m.first_frame === current ? 'pose-selected' : undefined} onClick={() => go(m.first_frame)}>
+                  <td className="qc-num">{m.first_frame.toLocaleString()}</td>
+                  <td className="qc-muted bx-reason">
+                    {m.frames} fr{m.zt_start != null ? ` · ZT ${fmtZtShort(m.zt_start)}` : ''} · missing {m.missing || '?'} (as few as {m.min_flies})
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {more(checks.n_missing_stretches, missing.length, 'missing')}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const SceneList = React.memo(function SceneList({ scenes, currentK, onPick, zt0 }) {
   const [el, setEl] = useState(null);
   const [top, setTop] = useState(0);
@@ -2429,21 +2495,34 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     return () => window.removeEventListener('keydown', onKey);
   }, [active]);
 
-  const integrate = useCallback((mode) => {
-    if (mode === 'save' && !window.confirm(
+  // save: allow = write even when a fragment carries more than one identity (--allow-fragment-identity-conflicts)
+  const integrate = useCallback((mode, allow = false) => {
+    const checks = info?.checks;
+    if (mode === 'save' && !allow && checks && !checks.ok) {
+      if (!window.confirm(`The last check found ${conflictsText(checks.n_fragment_conflicts)} (listed under "After the last integration"): `
+        + 'the database would hold flies that change identity inside a fragment. Fix the boxes and integrate again, '
+        + 'or OK to write the validated tables anyway.')) return;
+      allow = true;
+    } else if (mode === 'save' && !allow && !window.confirm(
       'Write IDENTITY_VAL, ROI_0_VAL and CONCATENATION_VAL of this experiment\'s database from the last integration? The validated tables are replaced.')) return;
-    api.post('/api/annotate/integrate', { mode, start_zt: zt.start, end_zt: zt.end, range: onlyAnnotated ? 'annotated' : 'tracked' })
+    api.post('/api/annotate/integrate', { mode, start_zt: zt.start, end_zt: zt.end, range: onlyAnnotated ? 'annotated' : 'tracked',
+                                          allow_fragment_identity_conflicts: allow })
       .then((r) => { const job = unwrap(r.data); setIntegrating(job); return trackJob(job); })
       .then((job) => {
         setIntegrating(null);
         if (!job) return;
         const res = job.result;
         if (res?.stopped) log('warning', `${res.command}: stopped`);
-        else if (res?.tail) log(job.status === 'done' ? 'success' : 'error', `${res.command}\n${res.tail.slice(-15).join('\n')}`);
+        else if (res?.refused) {
+          log('error', `${res.command}: nothing written, ${conflictsText(res.checks?.n_fragment_conflicts ?? '?')}\n${res.tail.slice(-15).join('\n')}`);
+          if (window.confirm(`Nothing was written: ${conflictsText(res.checks?.n_fragment_conflicts ?? '?')} (listed under "After the last integration"). Write the validated tables anyway?`)) {
+            integrate('save', true);
+          }
+        } else if (res?.tail) log(job.status === 'done' ? 'success' : 'error', `${res.command}\n${res.tail.slice(-15).join('\n')}`);
         fetchInfo();
       })
       .catch((err) => { setIntegrating(null); log('error', `${mode === 'save' ? 'Write validated tables' : 'Integrate'}: ${errorOf(err)}`); });
-  }, [zt, onlyAnnotated, trackJob, log, fetchInfo]);
+  }, [zt, onlyAnnotated, trackJob, log, fetchInfo, info?.checks]);
 
   // the unsure chunk boundaries are checked in the background (slow on a cold disk): ask again until they are in
   const boundariesPending = !!info && info.source && info.source.boundaries === null;
@@ -2676,12 +2755,17 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             </div>
           )}
           <SceneList scenes={shownScenes} currentK={currentScene?.k} onPick={pick} zt0={zt0} />
-          {info?.problems && (
-            <details className="bx-problems" open={info.problems.frames.length > 0}>
+          {(info?.problems || info?.checks) && (
+            <details className="bx-problems" data-panel="last-integration"
+                     open={(info.problems?.frames.length ?? 0) > 0 || (!!info.checks && (!info.checks.ok || info.checks.n_missing_stretches > 0))}>
               <summary>
-                After the last integration ({fmtTime(info.problems.mtime)}): {info.problems.frames.length} frame{info.problems.frames.length === 1 ? '' : 's'} with problems
+                After the last integration ({fmtTime(Math.max(info.problems?.mtime ?? 0, info.checks?.mtime ?? 0))}):
+                {info.problems && ` ${info.problems.frames.length} frame${info.problems.frames.length === 1 ? '' : 's'} with problems`}
+                {info.checks && !info.checks.ok && <span className="bx-check-error"> · {conflictsText(info.checks.n_fragment_conflicts)}</span>}
+                {info.checks && info.checks.n_missing_stretches > 0 && <span className="bx-check-warn"> · {info.checks.missing_frames.toLocaleString()} frames missing flies</span>}
               </summary>
-              <div className="ov-scroll bx-problems-list">
+              <IntegrationChecks checks={info.checks} current={current} go={go} />
+              {info.problems && <div className="ov-scroll bx-problems-list">
                 <table className="pe-table ov-table pose-table sl-table">
                   <tbody>
                     {info.problems.frames.map((p) => (
@@ -2692,7 +2776,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </div>}
             </details>
           )}
           <div className="qc-muted qc-pad">

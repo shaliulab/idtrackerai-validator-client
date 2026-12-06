@@ -1063,6 +1063,15 @@ button.ov-sheet.ov-sheet-error { border-color: var(--danger); color: var(--dange
 .bx-problems { border-top: 1px solid var(--border); padding: 6px 10px; font-size: 12px; }
 .bx-problems summary { cursor: pointer; }
 .bx-problems-list { max-height: 180px; }
+.bx-problems[open] { flex: none; max-height: 45%; overflow: auto; }
+.bx-checks { margin: 4px 0; }
+.bx-checks .bx-problems-list { max-height: none; margin-bottom: 4px; }
+.bx-checks .bx-reason { max-width: none; white-space: normal; }
+.bx-check-ok { color: var(--subtext); }
+.bx-check-error { color: var(--danger); font-weight: 500; }
+.bx-check-warn { color: #b45309; }
+:root[data-theme="dark"] .bx-check-warn { color: #fbbf24; }
+.bx-checks-more { padding: 2px 4px; font-size: 11px; }
 .bx-regions { border-bottom: 1px solid var(--border); font-size: 12px; max-height: 170px; overflow: auto; }
 .bx-regions-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 .bx-region { cursor: pointer; padding: 2px 4px; border-radius: 4px; line-height: 1.35; }
