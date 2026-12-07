@@ -39,6 +39,7 @@ const VIEWER_STACK_QUERY = '(max-width: 1100px) and (orientation: portrait)';
 // Loaded (with hls.js) off the viewer's critical path.
 const EthogramViewer = lazy(() => import('./EthogramViewer'));
 const LegValidator = lazy(() => import('./LegValidator'));
+const FlightValidator = lazy(() => import('./FlightValidator'));
 const ReviewTab = lazy(() => import('./ReviewTab'));
 const DataCollectorTab = lazy(() => import('./DataCollectorTab'));
 
@@ -818,6 +819,13 @@ function App() {
       setActiveTab('review');
       return;
     }
+    // ?tab=flight / ?tab=leg_movements: tabs with their own queue (no experiment is loaded)
+    if (['flight', 'leg_movements'].includes(params.get('tab'))) {
+      const tab = params.get('tab');
+      window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+      setActiveTab(tab);
+      return;
+    }
     if (['proboscis_extension', 'pe'].includes(params.get('tab'))) {
       const experiment = params.get('experiment');
       const flyParam = params.get('fly') ?? params.get('identity');
@@ -968,6 +976,7 @@ function App() {
         <Tab id="group_viewer" activeTab={activeTab} setActiveTab={setActiveTab} shortcut="Ctrl+1">Group viewer</Tab>
         <Tab id="proboscis_extension" activeTab={activeTab} setActiveTab={setActiveTab} shortcut="Ctrl+2" disabled={noDatabase || bundleOnly || missingTab('pe_validation')}>Proboscis extension (PE)</Tab>
         <Tab id="leg_movements" activeTab={activeTab} setActiveTab={setActiveTab} disabled={missingTab('leg_validation')}>Leg movements</Tab>
+        <Tab id="flight" activeTab={activeTab} setActiveTab={setActiveTab} disabled={missingTab('flight_validation')}>Flight</Tab>
         <Tab id="ethogram" activeTab={activeTab} setActiveTab={setActiveTab} shortcut="Ctrl+3" disabled={noDatabase || bundleOnly || missingTab('ethogram')}>Ethograms</Tab>
         <Tab id="ethoscope" activeTab={activeTab} setActiveTab={setActiveTab} disabled={!ethoscopeAvailable}>Ethoscope</Tab>
         <Tab id="qc" activeTab={activeTab} setActiveTab={setActiveTab} shortcut="Ctrl+4" disabled={noDatabase || bundleOnly}>QC</Tab>
@@ -1163,6 +1172,13 @@ function App() {
       <div className="tab-panel" style={{ display: activeTab === 'leg_movements' ? 'block' : 'none' }}>
         <Suspense fallback={<div style={{ padding: 12 }}>Loading…</div>}>
           <LegValidator active={activeTab === 'leg_movements'} />
+        </Suspense>
+      </div>
+
+      {/* Flight: flight / jump candidates of any fly (its own queue, not the loaded experiment) */}
+      <div className="tab-panel" style={{ display: activeTab === 'flight' ? 'block' : 'none' }}>
+        <Suspense fallback={<div style={{ padding: 12 }}>Loading…</div>}>
+          <FlightValidator active={activeTab === 'flight'} />
         </Suspense>
       </div>
 

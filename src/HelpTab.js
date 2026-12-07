@@ -14,6 +14,7 @@ const SECTIONS = [
   { id: 'help-viewer', title: 'Group viewer' },
   { id: 'help-pe', title: 'Proboscis extension (PE)' },
   { id: 'help-legs', title: 'Leg movements' },
+  { id: 'help-flight', title: 'Flight' },
   { id: 'help-ethogram', title: 'Ethograms' },
   { id: 'help-ethoscope', title: 'Ethoscope' },
   { id: 'help-qc', title: 'QC' },
@@ -133,6 +134,18 @@ const SHORTCUTS = [
     [<><Key>n</Key> / <Key>Shift</Key>+<Key>n</Key></>, 'Next / previous event without a verdict'],
     [<><Key>Space</Key> / <Key>Enter</Key></>, 'Play or pause / play the event again'],
     ['Click on the trace', 'Seek the movie there'],
+  ]],
+  ['Flight', [
+    [<><Key>1</Key>–<Key>8</Key></>, 'Verdict: flight, jump, aborted flight, wing display, walk / run, pose error, other, unsure (same key again removes it)'],
+    [<><Key>d</Key> / <Key>Shift</Key>+<Key>D</Key></>, 'Displaced: yes / no'],
+    [<><Key>c</Key> / <Key>Shift</Key>+<Key>C</Key> / <Key>x</Key></>, 'Partner contact: yes / no / no other fly'],
+    [<><Key>,</Key> / <Key>.</Key></>, 'One movie frame back / forward (pauses)'],
+    [<><Key>0</Key> / <Key>Backspace</Key></>, 'Clear the review of the candidate'],
+    [<><Key>←</Key> / <Key>→</Key></>, 'Previous / next candidate'],
+    [<><Key>n</Key> / <Key>Shift</Key>+<Key>n</Key></>, 'Next / previous candidate without a verdict'],
+    [<><Key>Space</Key> / <Key>Enter</Key></>, 'Play or pause / play the candidate again'],
+    [<Key>?</Key>, 'Show / hide the short help of the verdicts'],
+    ['Click on the clip bar or the traces', 'Seek the movie there'],
   ]],
   ['Ethograms', [
     [<><Key>↑</Key> / <Key>↓</Key></>, 'Previous / next fly'],
@@ -499,6 +512,38 @@ export default function HelpTab() {
               disagrees, filter by call, the model's most confident first: to check your label or find where it is wrong) and{' '}
               <i>difficult for the model</i> (p_middle near its threshold, or a rejection with p_touch near its threshold; sampled
               with the seed as the other selections).
+            </li>
+          </ul>
+        </Section>
+
+        <Section id="help-flight" title="Flight">
+          <p>
+            Labelling of <b>flight / jump candidates</b>, the training data of a flight detector. The candidate finder of the
+            analysis repository writes per fly <code>candidates/&lt;fly&gt;.csv</code> and <code>traces/&lt;fly&gt;.feather</code>,
+            and a review order, <code>queue.csv</code>, in <code>$FLIGHT_DIR</code>. As in the Leg movements tab, no experiment
+            needs to be loaded: each candidate plays in its fly's movie.
+          </p>
+          <ul>
+            <li>
+              <b>Top card:</b> <i>Candidates</i>: the <i>review queue (queue.csv)</i>, a <i>random sample of every fly</i> (size and
+              seed: the same ones give the same candidates) or <i>one fly</i> (in time order); <i>type</i> keeps one candidate type.
+              Candidates already reviewed come first. Playback <i>speed</i> (0.1×, 0.25× by default, 0.5×, 1×), seconds shown
+              before / after, loop, <i>◀ frame</i> / <i>frame ▶</i> (one movie frame, also <Key>,</Key> / <Key>.</Key>), and when to
+              go to the <i>next</i> candidate. <i>?</i> shows the short help of the verdicts. <i>⤓ reviews (csv)</i> downloads every
+              review with the candidate's numbers.
+            </li>
+            <li>
+              <b>Movie, clip bar and traces:</b> the clip bar under the movie spans the loop, with the candidate shaded and the time /
+              frame from its start; click or drag it to seek. The traces: speed (body lengths / s), wing separation and lateral
+              extent (body lengths; folded wings ≈ 0.3, dashed), the wings' pose scores; shaded candidate, playhead, click to seek.
+            </li>
+            <li>
+              <b>Review:</b> <i>flight</i> (takes off and flies), <i>jump</i> (leaves the ground without sustained flight),{' '}
+              <i>aborted flight</i> (wings open / take-off posture but does not leave, or lands right away in place), <i>wing
+              display</i> (wings opened for another reason: threat, scissoring, cleaning), <i>walk / run</i> (no take-off),{' '}
+              <i>pose error</i> (nothing happens: pose / tracking glitch), <i>other</i>, <i>unsure</i>; <i>displaced</i> yes / no;{' '}
+              <i>partner contact</i> yes / no / no other fly; notes. Every change is saved at once
+              (<code>flight_annotations.db</code>, next to <code>leg_annotations.db</code>), with your user name.
             </li>
           </ul>
         </Section>

@@ -1269,6 +1269,27 @@ button[data-action=next-uncertain] { white-space: nowrap; }
   .leg-layout .pe-group { flex-wrap: wrap; }
 }
 
+/* Flight tab (FlightValidator.js; otherwise the Leg movements tab's .leg-* / .pe-* classes) */
+.fl-video { display: flex; flex-direction: column; gap: 4px; }
+.fl-video-box { position: relative; width: 100%; flex-shrink: 0; }
+.fl-clipbar { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.fl-clipbar svg { flex: 1; min-width: 0; }
+.fl-clip-readout { font-size: 11px; font-family: monospace; color: var(--subtext); white-space: nowrap; min-width: 150px; }
+.fl-help-btn { min-width: 28px; border-radius: 50%; font-weight: bold; }
+.fl-help-btn.on { background: var(--accent-soft); border-color: var(--accent); }
+.fl-reviewed { margin-top: 4px; font-size: 11px; color: var(--subtext); }
+.fl-help { margin-top: 6px; font-size: 12px; color: var(--subtext); border-top: 1px solid var(--border); padding-top: 6px; }
+.fl-help dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0 0 4px; }
+.fl-help dt { color: var(--text); font-weight: 600; }
+.fl-help dd { margin: 0; }
+@media (max-width: 760px) {
+  .fl-video { aspect-ratio: auto !important; }
+  .fl-video-box { aspect-ratio: 1 / 1; height: auto !important; }
+  .fl-clip-readout { min-width: 0; }
+  .fl-help dl { grid-template-columns: 1fr; }
+  .fl-help dd { margin-bottom: 4px; }
+}
+
 /* Annotate tab: validation queue (ValidationQueue.js) */
 .vq-header { cursor: pointer; user-select: none; }
 .vq-actions { display: inline-flex; gap: 6px; }
