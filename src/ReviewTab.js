@@ -142,7 +142,7 @@ export default function ReviewTab({ active, request }) {
 
   useEffect(() => {
     if (!request) return;
-    if (request.set) setSetId(request.set);
+    if (request.set) { setSetId(request.set); setSets(null); }   // a set made since the list was read (lasting swaps): list again
     if (request.item) wanted.current = request.item;
   }, [request]);
 

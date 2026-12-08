@@ -990,6 +990,18 @@ export default function HelpTab() {
             which replaces the <code>_VAL</code> tables of the database.
           </p>
           <p>
+            <b>Lasting swaps.</b> When <b>Write validated tables…</b> succeeds, the server searches the new validated tables for
+            identities that change flies and stay so for at least a minute (the method of the swap scan of December 2026, which
+            found 18 such swaps in 15 of 312 experiments). The result is under <b>After the last integration</b> (or
+            <b>Validated tables</b>): <i>✓ No lasting swap found</i>, or each suspect with its flies, ZT range, how long and a
+            score; click one to open its frame. <b>Search for lasting swaps</b> runs it on an experiment written before (a few
+            seconds to a few minutes; read only, nothing is changed). The suspects are also a set in the <b>Review clips</b> tab
+            (<b>Review N in Review clips</b>): left the tables now, right the identities exchanged back; answer <b>OK</b> when the
+            tables follow the flies (no swap) and <b>Not OK</b> when the identities change flies. Nothing is corrected from here.
+            It misses swaps without a jump (flies fighting, tumbling or flying through each other), swaps while two identities
+            sit on one fly, and it cannot say which side of a swap is right.
+          </p>
+          <p>
             The integration's output (in the console, and <code>validator_problem_blocks.csv</code>) gives each run of frames with problems
             a link such as <code>/?tab=annotate&amp;experiment=FlyHostel1_3X_…&amp;frame=123456</code>: opening it loads that experiment
             (unless it is loaded) and shows that frame here, as the CVAT links did.

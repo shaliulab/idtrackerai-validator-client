@@ -1231,6 +1231,7 @@ function App() {
           request={annotateRequest}
           refresh={annotateRefresh}
           onOpenExperiment={(experiment) => openExperiment(experiment, 'annotate')}
+          onOpenReview={(set) => { setReviewRequest({ set, item: null, nonce: Date.now() }); setActiveTab('review'); }}
           onOpenFrame={(fn) => {
             setIsPlaying(false);
             setFrameNumber(fn);

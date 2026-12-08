@@ -1072,6 +1072,8 @@ button.ov-sheet.ov-sheet-error { border-color: var(--danger); color: var(--dange
 .bx-check-warn { color: #b45309; }
 :root[data-theme="dark"] .bx-check-warn { color: #fbbf24; }
 .bx-checks-more { padding: 2px 4px; font-size: 11px; }
+.bx-lasting { border-top: 1px solid var(--border); padding-top: 4px; }
+.bx-lasting-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
 .bx-regions { border-bottom: 1px solid var(--border); font-size: 12px; max-height: 170px; overflow: auto; }
 .bx-regions-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 .bx-region { cursor: pointer; padding: 2px 4px; border-radius: 4px; line-height: 1.35; }

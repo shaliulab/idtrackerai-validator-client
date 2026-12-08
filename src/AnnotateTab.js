@@ -797,6 +797,76 @@ function IntegrationChecks({ checks, current, go }) {
   );
 }
 
+// The search for lasting identity swaps in the validated tables (server lasting_swaps.py, /api/annotate/scenes
+// `lasting_swaps`): run after Write validated tables, or by its button. Its suspects are a Review clips set.
+const fmtLasts = (s) => (s >= 3600 ? `${(s / 3600).toFixed(1)} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
+const GROUP_TEXT = { likely: 'likely', possible: 'possible', unlikely: 'unlikely' };
+function LastingSwaps({ state, current, go, zt0, onSearch, starting, onOpenReview }) {
+  if (!state) return null;
+  const r = state.result;
+  const job = state.job;
+  const searching = !!job || starting;
+  const zt = (clock) => (clock == null ? null : fmtZtShort(clock / 3600 - zt0));
+  const suspects = r?.suspects || [];
+  const kind = searching ? 'searching' : !r ? 'not-searched' : suspects.length ? 'found' : 'none';
+  let head;
+  if (searching) head = <span className="bx-check-warn">… Searching the validated tables for lasting swaps (progress in the console)</span>;
+  else if (!r) head = <span className="qc-muted">{state.validated ? 'Lasting swaps: not searched yet' : 'Lasting swaps: no validated tables to search'}</span>;
+  else if (!suspects.length) head = <span className="bx-check-ok">✓ No lasting swap found (identities exchanged for ≥ {Math.round(r.min_lasts_s / 60)} min)</span>;
+  else head = (
+    <span className="bx-check-error">
+      ⚠ {suspects.length} suspected lasting swap{suspects.length === 1 ? '' : 's'}
+      {r.n_likely !== suspects.length ? ` (${r.n_likely} likely)` : ''}
+    </span>
+  );
+  return (
+    <div className="bx-checks bx-lasting" data-lasting={kind} data-lasting-outdated={r && state.outdated ? 1 : undefined}>
+      <div data-check="lasting">{head}</div>
+      {r && !searching && (
+        <div className="qc-muted bx-checks-more">
+          Searched {fmtTime(r.searched_at)}{r.why && r.why !== 'asked' ? ` (${r.why})` : ''}: {r.hours} h of tables in {Math.round(r.seconds)} s
+          {r.n_doubles ? ` · ${r.n_doubles} double identit${r.n_doubles === 1 ? 'y' : 'ies'} ≥ 2 s` : ''}
+          {r.brief ? ` · ${r.brief} brief exchange${r.brief === 1 ? '' : 's'} undone` : ''}
+          {state.outdated && <span className="bx-check-warn"> · {state.outdated}: search again</span>}
+        </div>
+      )}
+      {suspects.length > 0 && (
+        <div className="ov-scroll bx-problems-list">
+          <table className="pe-table ov-table pose-table sl-table">
+            <tbody>
+              {suspects.map((x) => (
+                <tr key={x.id} data-lasting-row={x.id} data-lasting-group={x.group}
+                    className={x.frame === current ? 'pose-selected' : undefined} onClick={() => go(x.frame)}
+                    title={`Identities ${x.flies.join(', ')} seem to change flies at frame ${x.frame} (jump ${x.jump_px} px, ${x.to_place_px} px from the other's place); `
+                      + `${x.ends === 'end of table' ? 'to the end of the table' : `exchanged back at frame ${x.end}`}. Score ${x.score}. Open the frame`}>
+                  <td className="qc-num">{x.frame.toLocaleString()}</td>
+                  <td className="qc-muted bx-reason">
+                    <b className={x.group === 'likely' ? 'bx-check-error' : x.group === 'possible' ? 'bx-check-warn' : undefined}>{GROUP_TEXT[x.group]}</b>
+                    {' '}· flies {x.flies.join(' ↔ ')} · {zt(x.clock) != null ? `ZT ${zt(x.clock)}–${zt(x.clock_end) ?? '?'}` : `frames ${x.frame.toLocaleString()}–${x.end.toLocaleString()}`}
+                    {' '}· {fmtLasts(x.lasts_s)}{x.ends === 'end of table' ? ' (to the end)' : ''} · score {x.score.toFixed(2)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="bx-lasting-actions">
+        <button onClick={onSearch} disabled={searching || !state.validated} data-action="lasting-search"
+                title="Search the validated tables (ROI_0_VAL, IDENTITY_VAL) for identities that change flies and stay so. Read only; minutes for a 12X">
+          {searching ? 'Searching…' : r ? 'Search again for lasting swaps' : 'Search for lasting swaps'}
+        </button>
+        {r?.set && suspects.length > 0 && (
+          <button className="btn-primary" onClick={() => onOpenReview(r.set)} data-action="lasting-review"
+                  title="Each suspect as a clip: left the tables now, right the identities exchanged back. Answer OK (no swap) / Not OK (a swap)">
+            Review {suspects.length} in Review clips
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const SceneList = React.memo(function SceneList({ scenes, currentK, onPick, zt0 }) {
   const [el, setEl] = useState(null);
   const [top, setTop] = useState(0);
@@ -869,7 +939,7 @@ const stretchesOf = (scenes) => {
   return out;
 };
 
-export default function AnnotateTab({ active, currentExperiment, viewerFrame, onOpenFrame, onOpenExperiment, request, refresh }) {
+export default function AnnotateTab({ active, currentExperiment, viewerFrame, onOpenFrame, onOpenExperiment, onOpenReview, request, refresh }) {
   const { log, trackJob } = useConsole();
   const [info, setInfo] = useState(null);           // /api/annotate/scenes
   const [loading, setLoading] = useState(false);
@@ -2524,6 +2594,30 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       .catch((err) => { setIntegrating(null); log('error', `${mode === 'save' ? 'Write validated tables' : 'Integrate'}: ${errorOf(err)}`); });
   }, [zt, onlyAnnotated, trackJob, log, fetchInfo, info?.checks]);
 
+  // the search for lasting swaps (after Write validated tables, or its button): followed in the console, then the info again
+  const [lastingStarting, setLastingStarting] = useState(false);
+  const lastingFollowed = useRef(null);
+  const lastingJob = info?.lasting_swaps?.job;
+  useEffect(() => {
+    if (!lastingJob || lastingFollowed.current === lastingJob.id) return;
+    lastingFollowed.current = lastingJob.id;
+    trackJob(lastingJob).then((job) => {
+      if (job?.status === 'done' && job.result) {
+        const n = job.result.n_suspects;
+        log(n ? 'warning' : 'success', `${job.title}: ${n ? `${n} suspected lasting swap${n === 1 ? '' : 's'}, set ${job.result.set} in Review clips` : 'none found'}`);
+      }
+      fetchInfo();
+    });
+  }, [lastingJob, trackJob, log, fetchInfo]);
+  const searchLasting = useCallback(() => {
+    setLastingStarting(true);
+    api.post('/api/annotate/lasting_swaps', { experiment: info?.experiment })
+      .catch((err) => (err.response?.status === 409 && err.response.data?.job ? null : Promise.reject(err)))
+      .then(() => fetchInfo())
+      .catch((err) => log('error', `Search for lasting swaps: ${errorOf(err)}`))
+      .finally(() => setLastingStarting(false));
+  }, [info?.experiment, fetchInfo, log]);
+
   // the unsure chunk boundaries are checked in the background (slow on a cold disk): ask again until they are in
   const boundariesPending = !!info && info.source && info.source.boundaries === null;
   // so are the easy scenes (minutes)
@@ -2755,16 +2849,24 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             </div>
           )}
           <SceneList scenes={shownScenes} currentK={currentScene?.k} onPick={pick} zt0={zt0} />
-          {(info?.problems || info?.checks) && (
+          {(info?.problems || info?.checks || info?.lasting_swaps?.validated || info?.lasting_swaps?.result) && (
             <details className="bx-problems" data-panel="last-integration"
-                     open={(info.problems?.frames.length ?? 0) > 0 || (!!info.checks && (!info.checks.ok || info.checks.n_missing_stretches > 0))}>
+                     open={(info.problems?.frames.length ?? 0) > 0 || (!!info.checks && (!info.checks.ok || info.checks.n_missing_stretches > 0))
+                           || (info.lasting_swaps?.result?.suspects?.length ?? 0) > 0 || !!info.lasting_swaps?.job || lastingStarting}>
               <summary>
-                After the last integration ({fmtTime(Math.max(info.problems?.mtime ?? 0, info.checks?.mtime ?? 0))}):
+                {info.problems || info.checks
+                  ? `After the last integration (${fmtTime(Math.max(info.problems?.mtime ?? 0, info.checks?.mtime ?? 0))}):`
+                  : 'Validated tables:'}
                 {info.problems && ` ${info.problems.frames.length} frame${info.problems.frames.length === 1 ? '' : 's'} with problems`}
                 {info.checks && !info.checks.ok && <span className="bx-check-error"> · {conflictsText(info.checks.n_fragment_conflicts)}</span>}
                 {info.checks && info.checks.n_missing_stretches > 0 && <span className="bx-check-warn"> · {info.checks.missing_frames.toLocaleString()} frames missing flies</span>}
+                {(info.lasting_swaps?.result?.suspects?.length ?? 0) > 0
+                  && <span className="bx-check-error"> · {info.lasting_swaps.result.suspects.length} suspected lasting swap{info.lasting_swaps.result.suspects.length === 1 ? '' : 's'}</span>}
+                {(info.lasting_swaps?.job || lastingStarting) && <span className="bx-check-warn"> · searching for lasting swaps…</span>}
               </summary>
               <IntegrationChecks checks={info.checks} current={current} go={go} />
+              <LastingSwaps state={info.lasting_swaps} current={current} go={go} zt0={zt0} onSearch={searchLasting}
+                            starting={lastingStarting} onOpenReview={(set) => onOpenReview?.(set)} />
               {info.problems && <div className="ov-scroll bx-problems-list">
                 <table className="pe-table ov-table pose-table sl-table">
                   <tbody>
