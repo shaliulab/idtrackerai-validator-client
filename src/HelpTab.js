@@ -594,6 +594,31 @@ export default function HelpTab() {
             <li><b>← sleep bout / sleep bout →</b> jump between sleep bouts.</li>
           </ul>
 
+          <h3>Make movie</h3>
+          <ul>
+            <li>
+              <b>🎬 Make movie</b> makes, on the server, a movie of this fly over the window shown, or over the
+              selection when there is one (<Key>Shift</Key>+drag), up to 6 h at once. It is made from the fly&apos;s
+              single-fly crop (<code>flyhostel/single_animal</code>, the video the pose and the behaviours come from;
+              the arena view shows the fly too small to tell grooming from feeding), with the fly&apos;s number, the
+              speed, the behaviour of each second, ZT, the frame number and the stretch&apos;s ethogram written on it.
+              It works also for flies without a movie of their own.
+            </li>
+            <li>
+              <i>speed</i>: <i>auto</i> is the slowest of 1×, 2×, 4× … 128× giving at most 5 min of video. Progress shows
+              next to the button and in the console (a 5 min stretch at 1× takes 1–2 min).
+            </li>
+            <li>
+              The movie then plays beside the ethogram (above it on a phone) instead of the fly&apos;s HLS movie: the
+              ethogram&apos;s cursor follows the video, a click on the ethogram moves the video there, and the
+              behaviour of the cursor&apos;s second shows under the video. ✕ closes it; ⤓ downloads it.
+            </li>
+            <li>
+              Movies are kept on the server for 3 days (<code>ETHOGRAM_MOVIE_MAX_AGE_H</code>), at most 5 GB in all,
+              and listed as buttons next to <i>Make movie</i>; asking again for the same stretch and speed reuses one.
+            </li>
+          </ul>
+
           <h3>Sleep bout videos</h3>
           <ul>
             <li><i>Capture sleep bout video</i> downloads the bout under the cursor, or the next one if the fly is awake.</li>

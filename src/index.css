@@ -697,6 +697,36 @@ button.ov-sheet.ov-sheet-error { border-color: var(--danger); color: var(--dange
 }
 .eth-dim { color: var(--subtext); }
 .eth-keys { margin-top: 8px; font-size: 11px; color: var(--subtext); }
+.eth-warn { color: var(--danger); font-size: 13px; }
+/* "Make movie" (EthogramMovie.js) and the made movie beside the ethogram */
+.eth-movie-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-bottom: 8px; font-size: 13px; }
+.eth-movie-bar .field select { margin-left: 4px; }
+.eth-movie-progress { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.eth-movie-progress .bar { display: inline-block; width: 120px; height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.eth-movie-progress .bar span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.eth-movie-list { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.eth-movie-list button { padding: 1px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.eth-movie-list button.active { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.eth-with-movie { display: flex; gap: 10px; align-items: flex-start; }
+.eth-with-movie > .eth-card { flex: 1 1 auto; min-width: 0; }
+.eth-movie { flex: 0 0 auto; width: min(400px, 34vw); padding: 8px; margin-bottom: 8px; box-sizing: border-box;
+  position: sticky; top: 4px; }
+.eth-movie video { display: block; width: 100%; max-height: 62vh; object-fit: contain; background: #000; border-radius: 4px; }
+.eth-movie-head, .eth-movie-now { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.eth-movie-head { padding-bottom: 6px; flex-wrap: wrap; }
+.eth-movie-head a { text-decoration: none; color: var(--text); font-size: 16px; }
+.eth-movie-head button { padding: 0 8px; }
+.eth-movie-now { padding-top: 6px; }
+.eth-movie-chip { color: #fff; border-radius: 5px; padding: 2px 10px; font-weight: 600; }
+.eth-movie-chip.none { color: var(--text); background: var(--border); }
+.eth-movie-clock { font-variant-numeric: tabular-nums; font-weight: 600; }
+.eth-movie-foot { font-size: 11px; padding-top: 4px; }
+.eth-movie .spacer, .eth-movie-head .spacer { flex: 1; }
+@media (max-width: 1000px) {
+  .eth-with-movie { flex-direction: column; align-items: stretch; }
+  .eth-movie { width: 100%; position: static; }
+  .eth-movie video { max-height: 50vh; }
+}
 /* DEG labels card (DegLabels.js) */
 .deg-body { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .deg-target { font-variant-numeric: tabular-nums; }

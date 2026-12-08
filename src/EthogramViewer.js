@@ -8,6 +8,8 @@
 // active / inactive rows, and their sleep bouts are the centroid ones. The visible window is only ever moved, never reset: playback pages
 // it along (with "follow"), jumps center it, and its width is kept per browser.
 // Below the ethogram, the fly's deepethogram labels and the card writing them (DegLabels).
+// "Make movie" (EthogramMovie.js) makes a movie of the single-fly crop over the window or the selection on the server;
+// it then plays beside the ethogram in place of the HLS movie: video time v = movie time start + v × speed, both ways.
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Hls from 'hls.js/light';
@@ -17,6 +19,7 @@ import { FlyRow } from './blobs_table';
 import { useStoredNumber, useIsNarrow } from './layout';
 import EthogramTrack, { prepareTrack, clampView, formatClock, MIN_VIEW_WIDTH } from './EthogramTrack';
 import DegLabels from './DegLabels';
+import { MovieBar, MoviePanel } from './EthogramMovie';
 
 const API = '/api/ethogram';
 
@@ -84,6 +87,10 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   const [selection, setSelection] = useState(null);       // [start, end) s being labelled
 
   const videoRef = useRef(null);
+  const [madeMovie, setMadeMovie] = useState(null);       // movie made by "Make movie" (EthogramMovie.js), shown instead of the HLS one
+  const madeRef = useRef(null);                            // its <video>
+  const madeMovieRef = useRef(null);
+  madeMovieRef.current = madeMovie;
   const trackCache = useRef(new Map());               // fly -> prepared track
   const viewRef = useRef(view);
   const cursorTRef = useRef(null);
@@ -143,6 +150,17 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
     setCursorT(t);
     if (!fromVideo && videoRef.current && videoRef.current.readyState > 0) {
       videoRef.current.currentTime = Math.max(0, t);
+    }
+    const made = madeMovieRef.current;
+    const mv = madeRef.current;
+    if (!fromVideo && made && mv) {
+      if (t >= made.start && t <= made.end) {
+        const v = (t - made.start) / made.speed;
+        if (mv.readyState > 0) mv.currentTime = v;
+        else mv.addEventListener('loadedmetadata', () => { mv.currentTime = v; }, { once: true });
+      } else {
+        mv.pause();
+      }
     }
     const [a, b] = viewRef.current;
     const w = b - a;
@@ -255,7 +273,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   // ── HLS movie ──
   useEffect(() => {
     const video = videoRef.current;
-    if (!active || !fly || !video || !hasMovie) return;
+    if (!active || !fly || !video || !hasMovie || madeMovie) return;
     const src = apiUrl(`${API}/${fly}/movie/movie.m3u8`);
     // Read the cursor when the stream is ready: the track may load after this runs.
     const startAt = () => Math.max(0, cursorTRef.current ?? 0);
@@ -274,7 +292,48 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
       video.removeAttribute('src');
       video.load();
     };
-  }, [fly, active, hasMovie]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fly, active, hasMovie, Boolean(madeMovie)]);
+
+  // ── Made movie: one per fly, closed when the fly changes; it starts at the cursor when that is inside it ──
+  useEffect(() => { setMadeMovie(null); }, [fly]);
+  const openMadeMovie = useCallback((movie) => {
+    setMadeMovie(movie);
+    if (!movie) return;
+    const t = cursorTRef.current;
+    const inside = t != null && t >= movie.start && t <= movie.end;
+    // after the <video> is there: seek() places it
+    setTimeout(() => seek(inside ? t : movie.start, { center: !inside }), 0);
+  }, [seek]);
+
+  // ── Made movie → ethogram: the cursor follows the video (a few times a second while it plays, and on every seek) ──
+  useEffect(() => {
+    const video = madeRef.current;
+    const movie = madeMovie;
+    if (!video || !movie) return undefined;
+    let raf = null;
+    let last = 0;
+    const follow = () => {
+      const t = movie.start + video.currentTime * movie.speed;
+      // our own seeks land here too: nothing to do then
+      if (cursorTRef.current != null && Math.abs(t - cursorTRef.current) < 0.02 * movie.speed) return;
+      seek(Math.min(t, movie.end), { fromVideo: true });
+    };
+    const tick = (now) => {
+      if (now - last > 66) { last = now; follow(); }      // ~15 Hz: the ethogram is redrawn each time
+      raf = video.paused ? null : requestAnimationFrame(tick);
+    };
+    const onPlay = () => { if (raf == null) raf = requestAnimationFrame(tick); };
+    video.addEventListener('play', onPlay);
+    video.addEventListener('seeked', follow);
+    video.addEventListener('timeupdate', follow);
+    return () => {
+      if (raf != null) cancelAnimationFrame(raf);
+      video.removeEventListener('play', onPlay);
+      video.removeEventListener('seeked', follow);
+      video.removeEventListener('timeupdate', follow);
+    };
+  }, [madeMovie, seek]);
 
   // ── Video → ethogram ──
   useEffect(() => {
@@ -291,7 +350,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
 
   // Pause the movie when leaving the tab.
   useEffect(() => {
-    if (!active) videoRef.current?.pause();
+    if (!active) { videoRef.current?.pause(); madeRef.current?.pause(); }
   }, [active]);
 
   // ── Keyboard: ←/→ move the cursor (Shift ×10, Ctrl ×60, Ctrl+Alt ×600 s), ↑/↓ switch fly,
@@ -308,9 +367,10 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
       }
       if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomBy(0.5); return; }
       if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomBy(2); return; }
-      if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'VIDEO' && videoRef.current && hasMovie) {
+      const player = madeRef.current || (hasMovie ? videoRef.current : null);
+      if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'VIDEO' && player) {
         e.preventDefault();
-        const video = videoRef.current;
+        const video = player;
         if (video.paused) video.play(); else video.pause();
         return;
       }
@@ -457,7 +517,12 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   const cursorZT = track?.zt0 != null && cursorT != null ? track.zt0 + cursorT : null;
 
   return (
-    <div style={{ padding: '0 12px 12px' }}>
+    <div
+      style={{ padding: '0 12px 12px' }}
+      data-ethogram-fly={fly || ''}
+      data-ethogram-cursor={cursorT ?? ''}
+      data-ethogram-view={`${view[0]},${view[1]}`}
+    >
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '12px 0' }}>
         <button style={buttonStyle} onClick={() => step(-1)} title="Previous fly (↑)">◀</button>
         <label className="eth-fly">
@@ -621,12 +686,28 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
       {error && <div style={{ color: '#d62728', padding: '4px 0' }}>{error}</div>}
       {actionError && <div style={{ color: '#d62728', padding: '4px 0' }}>{actionError}</div>}
 
-      {hasMovie && (
+      {hasMovie && !madeMovie && (
         <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 0' }}>
           <video ref={videoRef} controls muted style={{ maxWidth: '100%', maxHeight: '45vh' }} />
         </div>
       )}
 
+      {track && (
+        <MovieBar
+          fly={fly}
+          track={track}
+          view={view}
+          selection={selection}
+          active={active}
+          movie={madeMovie}
+          onMovie={openMadeMovie}
+        />
+      )}
+
+      <div className={madeMovie && track ? 'eth-with-movie' : undefined}>
+      {madeMovie && track && (
+        <MoviePanel movie={madeMovie} videoRef={madeRef} track={track} cursorT={cursorT} onClose={() => setMadeMovie(null)} />
+      )}
       {track && (
         <div className="card eth-card">
           <div className="card-header eth-toolbar">
@@ -700,6 +781,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
           </div>
         </div>
       )}
+      </div>
 
       {track && (
         <DegLabels
