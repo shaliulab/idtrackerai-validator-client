@@ -23,11 +23,12 @@ export const VERDICTS = [
   { id: 'flight', label: 'flight', help: 'takes off and flies', color: '#0072B2' },
   { id: 'jump', label: 'jump', help: 'leaves the ground without sustained flight', color: '#56B4E9' },
   { id: 'aborted_flight', label: 'aborted flight', help: 'starts a flight (wings open, take-off posture) but does not leave, or lands right away in place', color: '#E69F00' },
-  { id: 'wing_display', label: 'wing display', help: 'wings opened for another reason: threat, scissoring, cleaning', color: '#CC79A7' },
+  { id: 'wing_display', label: 'wing display', help: 'wings opened for another reason: threat, scissoring (wing cleaning: groom)', color: '#CC79A7' },
   { id: 'walk', label: 'walk / run', help: 'fast walking or running, no take-off', color: '#009E73' },
   { id: 'pose_error', label: 'pose error', help: 'nothing happens: pose / tracking glitch', color: '#D55E00' },
   { id: 'other', label: 'other', help: 'something else (write it in the notes)', color: '#999999' },
   { id: 'unsure', label: 'unsure', help: 'cannot tell', color: '#F0E442' },
+  { id: 'groom', label: 'groom', help: 'grooming: wing cleaning (legs sweep the wings), no take-off', color: '#882255' },
 ];
 // does the fly end somewhere else? (d / Shift+D)
 const DISPLACED = [
@@ -716,7 +717,7 @@ export default function FlightValidator({ active }) {
                 <dt>partner contact</dt><dd>contact with another fly during the candidate or the second before (c yes / ⇧c no / x no other fly)</dd>
               </dl>
               <div className="fl-keys">
-                keys: <b>1–8</b> verdict (again: clear) · <b>0</b> clear the review · <b>,</b> / <b>.</b> one frame back / forward ·{' '}
+                keys: <b>1–9</b> verdict (again: clear) · <b>0</b> clear the review · <b>,</b> / <b>.</b> one frame back / forward ·{' '}
                 <b>Space</b> play/pause · <b>Enter</b> replay · <b>←/→</b> candidates · <b>n</b> / <b>⇧n</b> next / previous unreviewed ·
                 click the clip bar or the traces to seek · <b>?</b> this help
               </div>

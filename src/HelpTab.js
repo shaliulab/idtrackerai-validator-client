@@ -136,7 +136,7 @@ const SHORTCUTS = [
     ['Click on the trace', 'Seek the movie there'],
   ]],
   ['Flight', [
-    [<><Key>1</Key>–<Key>8</Key></>, 'Verdict: flight, jump, aborted flight, wing display, walk / run, pose error, other, unsure (same key again removes it)'],
+    [<><Key>1</Key>–<Key>9</Key></>, 'Verdict: flight, jump, aborted flight, wing display, walk / run, pose error, other, unsure, groom (same key again removes it)'],
     [<><Key>d</Key> / <Key>Shift</Key>+<Key>D</Key></>, 'Displaced: yes / no'],
     [<><Key>c</Key> / <Key>Shift</Key>+<Key>C</Key> / <Key>x</Key></>, 'Partner contact: yes / no / no other fly'],
     [<><Key>,</Key> / <Key>.</Key></>, 'One movie frame back / forward (pauses)'],
@@ -540,8 +540,8 @@ export default function HelpTab() {
             <li>
               <b>Review:</b> <i>flight</i> (takes off and flies), <i>jump</i> (leaves the ground without sustained flight),{' '}
               <i>aborted flight</i> (wings open / take-off posture but does not leave, or lands right away in place), <i>wing
-              display</i> (wings opened for another reason: threat, scissoring, cleaning), <i>walk / run</i> (no take-off),{' '}
-              <i>pose error</i> (nothing happens: pose / tracking glitch), <i>other</i>, <i>unsure</i>; <i>displaced</i> yes / no;{' '}
+              display</i> (wings opened for another reason: threat, scissoring), <i>walk / run</i> (no take-off),{' '}
+              <i>pose error</i> (nothing happens: pose / tracking glitch), <i>other</i>, <i>unsure</i>, <i>groom</i> (9: grooming, wing cleaning, no take-off); <i>displaced</i> yes / no;{' '}
               <i>partner contact</i> yes / no / no other fly; notes. Every change is saved at once
               (<code>flight_annotations.db</code>, next to <code>leg_annotations.db</code>), with your user name.
             </li>
