@@ -22,6 +22,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import Hls from 'hls.js/light';
 import api, { apiUrl } from './api';
 import { useFillHeight, useElementSize } from './layout';
+import { clipKey, clipMessage, isNoVideo, stepPlace, upcomingOf, useClipStatus } from './clipVideo';
 
 const API = '/api/legs';
 const GAP = 12;
@@ -364,6 +365,7 @@ export default function LegValidator({ active }) {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const hlsFlyRef = useRef(null);
+  const hlsVersionRef = useRef(null);
   const windowRef = useRef(null);          // {fly, m0, start, from, to} movie seconds of the loop
   const tableRef = useRef(null);
 
@@ -388,6 +390,17 @@ export default function LegValidator({ active }) {
     [queueSig, sortKey, showPred],
   );
   const pos = useMemo(() => order.indexOf(idx), [order, idx]);   // place of the open event in the table
+
+  // ── is the clip in the fly's movie (clipVideo.js): the event shown and the next ones, encoded on demand ──
+  const clipRef = useRef({});
+  const clipStatuses = useClipStatus(active, upcomingOf(order, events, clipRef.current, pos), pad);
+  clipRef.current = clipStatuses;
+  const clip = event ? clipStatuses[clipKey(event)] : null;
+  const clipReady = clip?.state === 'ready';
+  const clipNote = event ? clipMessage(clip) : null;
+  const nNoVideo = useMemo(() => events.filter((e) => isNoVideo(clipStatuses, e)).length, [events, clipStatuses]);
+  // how the open event was reached: an event without video is stepped over in that direction (dir 0: chosen in the table)
+  const navRef = useRef({ dir: 1, unreviewed: true });
   const clickColumn = (key) => {
     if (key == null) { setSort(null); return; }                   // '#': the selection's order
     if (!shownSort || shownSort.key !== key) setSort({ key, dir: 1 });
@@ -438,7 +451,9 @@ export default function LegValidator({ active }) {
       setEvents(rows);
       // continue where the review stopped: the first event without a verdict
       // continue where the review stopped: the first event without a verdict, in the order shown
-      const first = sortOrder(rows, sortRef.current, (r) => Boolean(r.verdict || showPredRef.current)).find((i) => !rows[i].verdict);
+      const first = sortOrder(rows, sortRef.current, (r) => Boolean(r.verdict || showPredRef.current))
+        .find((i) => !rows[i].verdict && !isNoVideo(clipRef.current, rows[i]));
+      navRef.current = { dir: 1, unreviewed: true };
       setIdx(first ?? 0);
     } catch (e) {
       setEvents([]); setError(e.response?.data?.error || e.message);
@@ -477,7 +492,11 @@ export default function LegValidator({ active }) {
     const video = videoRef.current;
     setMediaError(null);
     if (!active || !event || !video) return undefined;
-    if (!event.has_movie) { setMediaError(`${event.fly} has no movie (motionmapper/<NN>/movie)`); return undefined; }
+    if (!clipReady) {   // encoding, or no video: clipNote says which
+      windowRef.current = null;
+      video.pause();
+      return undefined;
+    }
     let cancelled = false;
     (async () => {
       try {
@@ -486,10 +505,13 @@ export default function LegValidator({ active }) {
         const m0 = unwrap(data).movie_time;
         if (m0 == null) { setMediaError('cannot place the event in the movie'); return; }
         windowRef.current = { fly: event.fly, m0, start: event.start, from: m0 - pad, to: m0 + (event.end - event.start) + pad };
-        if (hlsFlyRef.current === event.fly && (hlsRef.current || video.src)) { startLoop(); return; }
+        // the same movie as loaded (a chunk encoded since changes its version: load it again)
+        const version = clipRef.current[clipKey(event)]?.version ?? null;
+        if (hlsFlyRef.current === event.fly && hlsVersionRef.current === version && (hlsRef.current || video.src)) { startLoop(); return; }
         if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
-        const src = apiUrl(`/api/ethogram/${event.fly}/movie/movie.m3u8`);
+        const src = apiUrl(`/api/ethogram/${event.fly}/movie/movie.m3u8${version ? `?v=${version}` : ''}`);
         hlsFlyRef.current = event.fly;
+        hlsVersionRef.current = version;
         if (Hls.isSupported()) {
           const hls = new Hls({ startPosition: Math.max(0, leadRef.current === 'skip' ? m0 : m0 - pad) });
           hlsRef.current = hls;
@@ -506,9 +528,17 @@ export default function LegValidator({ active }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [active, event?.fly, event?.start, pad]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, event?.fly, event?.start, pad, clipReady]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => { if (hlsRef.current) hlsRef.current.destroy(); }, []);
+
+  // an event found to have no video is stepped over, in the direction it was reached from (not when chosen in the table)
+  useEffect(() => {
+    if (clip?.state !== 'no_video' || !navRef.current.dir || pos < 0) return;
+    const { dir, unreviewed } = navRef.current;
+    const q = stepPlace(order, events, clipStatuses, pos + dir, dir, unreviewed ? (e) => !e.verdict : null);
+    if (q != null) setIdx(order[q]);
+  }, [clip?.state, event?.fly, event?.start]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const video = videoRef.current, w = windowRef.current;
     if (video) video.playbackRate = w ? rateAt(w, video.currentTime) : speed;
@@ -565,15 +595,25 @@ export default function LegValidator({ active }) {
   }, [loadFlies]);
 
   // p = a place in the table (order), not an index of events
+  // events known to have no video are stepped over (they stay unreviewed)
   const go = useCallback((p) => {
     if (!order.length) return;
-    setIdx(order[Math.max(0, Math.min(order.length - 1, p))]);
-  }, [order]);
+    const target = Math.max(0, Math.min(order.length - 1, p));
+    const dir = Math.sign(target - pos) || 1;
+    const q = stepPlace(order, events, clipRef.current, target, dir);
+    if (q == null) return;
+    navRef.current = { dir, unreviewed: false };
+    setIdx(order[q]);
+  }, [order, events, pos]);
   const nextUnreviewed = useCallback((dir = 1) => {
     const n = order.length;
     for (let k = 1; k <= n; k++) {
       const i = order[(pos + dir * k + n * k) % n];
-      if (!events[i].verdict) { setIdx(i); return; }
+      if (!events[i].verdict && !isNoVideo(clipRef.current, events[i])) {
+        navRef.current = { dir, unreviewed: true };
+        setIdx(i);
+        return;
+      }
     }
   }, [events, order, pos]);
 
@@ -581,9 +621,12 @@ export default function LegValidator({ active }) {
     if (!event) return;
     const same = event.verdict === verdict;
     save(event, { verdict: same ? null : verdict });
-    const next = order[pos + 1];
-    if (!same && advance && pos >= 0 && next != null) setTimeout(() => setIdx(next), 150);
-  }, [event, save, advance, order, pos]);
+    const q = pos >= 0 ? stepPlace(order, events, clipRef.current, pos + 1, 1) : null;
+    if (!same && advance && q != null) {
+      navRef.current = { dir: 1, unreviewed: false };
+      setTimeout(() => setIdx(order[q]), 150);
+    }
+  }, [event, events, save, advance, order, pos]);
   const setWhichLeg = useCallback((leg) => {
     if (event) save(event, { which_leg: event.which_leg === leg ? null : leg });
   }, [event, save]);
@@ -674,6 +717,11 @@ export default function LegValidator({ active }) {
           <div className="readout" style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>
             <span title={shownSort ? 'place in the sorted table' : undefined}><b>{events.length ? pos + 1 : 0}</b> / {events.length}</span>
             <span>reviewed <b>{nReviewed}</b> / {events.length}</span>
+            {nNoVideo > 0 && (
+              <span data-legs-no-video={nNoVideo} title="events whose chunk is not in the fly's movie and cannot be encoded (no single-animal video, or the encoding failed): stepped over, left unreviewed">
+                · <b>{nNoVideo}</b> without video (skipped)
+              </span>
+            )}
           </div>
         </div>
         <div className="card-body pe-controls">
@@ -758,14 +806,16 @@ export default function LegValidator({ active }) {
       {/* ── Movie | trace ── */}
       <section className="card leg-media" style={{ height: mediaH, marginTop: GAP }}>
         <div className="leg-video" style={{ width: videoW, height: mediaH - 16 }}>
-          <video ref={videoRef} muted playsInline controls
+          <video ref={videoRef} muted playsInline controls data-legs-video
                  onLoadedMetadata={(e) => { const v = e.currentTarget; if (v.videoWidth && v.videoHeight) setAspect(v.videoWidth / v.videoHeight); }}
                  style={{ width: '100%', height: '100%', background: '#000' }} />
-          {mediaError && <div className="leg-video-error">{mediaError}</div>}
+          {(clipNote || mediaError) && (
+            <div className="leg-video-error" data-clip-state={clip?.state || 'checking'}>{clipNote || mediaError}</div>
+          )}
         </div>
         <div className="leg-trace-col">
           {event && (
-            <div className="leg-event-line">
+            <div className="leg-event-line" data-legs-event={keyOf(event)}>
               <b>{event.fly}</b> · ZT {formatZT(event.start)} · {(event.end - event.start).toFixed(1)} s
               {!blind && <> · {LEG_NAME[event.leg] || event.leg} · {event.strokes} strokes
                 {event.alone ? ' · middle legs alone' : ` · front ${event.front_strokes}, hind ${event.hind_strokes} strokes`}</>}
@@ -856,7 +906,7 @@ export default function LegValidator({ active }) {
       {/* ── The queue ── */}
       <section className="card pe-bouts" style={{ marginTop: GAP }}>
         <div className="scroll" ref={tableRef}>
-          <table className="pe-table">
+          <table className="pe-table" data-legs-table>
             <thead>
               <tr>
                 {sortTh(null, '#')}
@@ -879,8 +929,11 @@ export default function LegValidator({ active }) {
             </thead>
             <tbody>
               {order.map((i) => events[i]).filter(Boolean).map((e, p) => (
-                <tr key={keyOf(e)} className={order[p] === idx ? 'selected' : undefined} onClick={() => setIdx(order[p])}>
-                  <td>{order[p] + 1}</td>
+                <tr key={keyOf(e)} className={order[p] === idx ? 'selected' : undefined} data-legs-row={keyOf(e)}
+                    onClick={() => { navRef.current = { dir: 0 }; setIdx(order[p]); }}>
+                  <td title={isNoVideo(clipStatuses, e) ? `no video: ${clipStatuses[clipKey(e)].reason || ''}` : undefined}>
+                    {order[p] + 1}{isNoVideo(clipStatuses, e) ? ' ⊘' : ''}
+                  </td>
                   {source === 'sample' && <td>{e.fly}</td>}
                   <td>{formatZT(e.start)}</td>
                   <td>{(e.end - e.start).toFixed(1)} s</td>

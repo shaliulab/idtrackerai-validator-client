@@ -461,6 +461,15 @@ export default function HelpTab() {
             the thorax stays in place. Here you watch every event and say what the fly is really doing. The tab does not need a
             loaded experiment: events of any fly are played in that fly's movie (the one of the Ethograms tab).
           </p>
+          <p id="help-clip-encoding">
+            Many flies have only a <b>partial movie</b>: just some 5-minute chunks are encoded, the rest would play grey. Before an
+            event is shown, the server checks its chunk; when it is missing, the server encodes it from the fly's single-animal
+            video (a few seconds a chunk) and the video says <i>encoding this clip…</i> until it plays. The next 5 events are
+            prepared the same way while you watch. An event that cannot be encoded (no single-animal video of its chunk, or the
+            encoding failed) says <i>no video for this event</i> and is <b>stepped over</b> by ←/→, <i>n</i> and <i>next after
+            verdict</i>: it stays unreviewed, is marked ⊘ in the table (the reason on hover) and counted as <i>N without video
+            (skipped)</i> next to the reviewed count. Clicking it in the table still opens it. The Flight tab does the same.
+          </p>
           <h3>Layout</h3>
           <ul>
             <li>
@@ -521,7 +530,8 @@ export default function HelpTab() {
             Labelling of <b>flight / jump candidates</b>, the training data of a flight detector. The candidate finder of the
             analysis repository writes per fly <code>candidates/&lt;fly&gt;.csv</code> and <code>traces/&lt;fly&gt;.feather</code>,
             and a review order, <code>queue.csv</code>, in <code>$FLIGHT_DIR</code>. As in the Leg movements tab, no experiment
-            needs to be loaded: each candidate plays in its fly's movie.
+            needs to be loaded: each candidate plays in its fly's movie, its chunk encoded on demand when the movie is partial, and
+            candidates without video are stepped over (see <a href="#help-clip-encoding">Leg movements</a>).
           </p>
           <ul>
             <li>

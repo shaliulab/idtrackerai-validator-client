@@ -13,6 +13,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import Hls from 'hls.js/light';
 import api, { apiUrl } from './api';
 import { useFillHeight, useElementSize } from './layout';
+import { clipKey, clipMessage, isNoVideo, stepPlace, upcomingOf, useClipStatus } from './clipVideo';
 
 const API = '/api/flight';
 const GAP = 12;
@@ -278,6 +279,7 @@ export default function FlightValidator({ active }) {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const hlsFlyRef = useRef(null);
+  const hlsVersionRef = useRef(null);
   const windowRef = useRef(null);                   // {fly, m0, start, end, from, to}: movie seconds of the loop
   const tableRef = useRef(null);
   const fpsRef = useRef(fps);
@@ -292,6 +294,17 @@ export default function FlightValidator({ active }) {
   // made when the queue or the sort changes, not on each review (a row does not move away under the reviewer)
   const order = useMemo(() => sortOrder(eventsRef.current, shownSort), [queueSig, sortKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   const pos = useMemo(() => order.indexOf(idx), [order, idx]);
+
+  // ── is the clip in the fly's movie (clipVideo.js): the candidate shown and the next ones, encoded on demand ──
+  const clipRef = useRef({});
+  const clipStatuses = useClipStatus(active, upcomingOf(order, events, clipRef.current, pos), pad);
+  clipRef.current = clipStatuses;
+  const clip = event ? clipStatuses[clipKey(event)] : null;
+  const clipReady = clip?.state === 'ready';
+  const clipNote = event ? clipMessage(clip) : null;
+  const nNoVideo = useMemo(() => events.filter((e) => isNoVideo(clipStatuses, e)).length, [events, clipStatuses]);
+  // how the open candidate was reached: one without video is stepped over in that direction (dir 0: chosen in the table)
+  const navRef = useRef({ dir: 1, unreviewed: true });
   const nReviewed = useMemo(() => events.filter((e) => e.verdict).length, [events]);
   const clickColumn = (key) => {
     if (key == null) { setSort(null); return; }
@@ -339,7 +352,8 @@ export default function FlightValidator({ active }) {
       const rows = unwrap(data);
       setEvents(rows);
       // continue where the review stopped: the first candidate without a verdict, in the order shown
-      const first = sortOrder(rows, sortRef.current).find((i) => !rows[i].verdict);
+      const first = sortOrder(rows, sortRef.current).find((i) => !rows[i].verdict && !isNoVideo(clipRef.current, rows[i]));
+      navRef.current = { dir: 1, unreviewed: true };
       setIdx(first ?? 0);
     } catch (e) {
       setEvents([]); setError(e.response?.data?.error || e.message);
@@ -385,11 +399,9 @@ export default function FlightValidator({ active }) {
     const video = videoRef.current;
     setMediaError(null);
     if (!active || !event || !video) return undefined;
-    if (!event.has_movie) {
+    if (!clipReady) {   // encoding, or no video: clipNote says which
       windowRef.current = null; setWin(null);
-      if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; hlsFlyRef.current = null; }
-      video.removeAttribute('src'); video.load();
-      setMediaError(`${event.fly} has no movie (motionmapper/<NN>/movie): the candidate cannot be played`);
+      video.pause();
       return undefined;
     }
     let cancelled = false;
@@ -402,10 +414,13 @@ export default function FlightValidator({ active }) {
         if (m0 == null || loc.in_movie === false) { setMediaError(`the candidate is not in the movie of ${event.fly}`); return; }
         const w = { fly: event.fly, m0, start: event.start, end: event.end, from: m0 - pad, to: m0 + (event.end - event.start) + pad };
         windowRef.current = w; setWin(w);
-        if (hlsFlyRef.current === event.fly && (hlsRef.current || video.src)) { startLoop(); return; }
+        // the same movie as loaded (a chunk encoded since changes its version: load it again)
+        const version = clipRef.current[clipKey(event)]?.version ?? null;
+        if (hlsFlyRef.current === event.fly && hlsVersionRef.current === version && (hlsRef.current || video.src)) { startLoop(); return; }
         if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
-        const src = apiUrl(`/api/ethogram/${event.fly}/movie/movie.m3u8`);
+        const src = apiUrl(`/api/ethogram/${event.fly}/movie/movie.m3u8${version ? `?v=${version}` : ''}`);
         hlsFlyRef.current = event.fly;
+        hlsVersionRef.current = version;
         if (Hls.isSupported()) {
           const hls = new Hls({ startPosition: Math.max(0, m0 - pad) });
           hlsRef.current = hls;
@@ -422,9 +437,17 @@ export default function FlightValidator({ active }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [active, event?.fly, event?.start, pad]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, event?.fly, event?.start, pad, clipReady]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => { if (hlsRef.current) hlsRef.current.destroy(); }, []);
+
+  // a candidate found to have no video is stepped over, in the direction it was reached from (not when chosen in the table)
+  useEffect(() => {
+    if (clip?.state !== 'no_video' || !navRef.current.dir || pos < 0) return;
+    const { dir, unreviewed } = navRef.current;
+    const q = stepPlace(order, events, clipStatuses, pos + dir, dir, unreviewed ? (e) => !e.verdict : null);
+    if (q != null) setIdx(order[q]);
+  }, [clip?.state, event?.fly, event?.start]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (videoRef.current) videoRef.current.playbackRate = speed; }, [speed]);
   useEffect(() => { if (!active) videoRef.current?.pause(); }, [active]);
 
@@ -486,15 +509,25 @@ export default function FlightValidator({ active }) {
     return next;
   }, [loadInfo]);
 
+  // candidates known to have no video are stepped over (they stay unreviewed)
   const go = useCallback((p) => {
     if (!order.length) return;
-    setIdx(order[Math.max(0, Math.min(order.length - 1, p))]);
-  }, [order]);
+    const target = Math.max(0, Math.min(order.length - 1, p));
+    const dir = Math.sign(target - pos) || 1;
+    const q = stepPlace(order, events, clipRef.current, target, dir);
+    if (q == null) return;
+    navRef.current = { dir, unreviewed: false };
+    setIdx(order[q]);
+  }, [order, events, pos]);
   const nextUnreviewed = useCallback((dir = 1) => {
     const n = order.length;
     for (let k = 1; k <= n; k++) {
       const i = order[(pos + dir * k + n * k) % n];
-      if (!events[i].verdict) { setIdx(i); return; }
+      if (!events[i].verdict && !isNoVideo(clipRef.current, events[i])) {
+        navRef.current = { dir, unreviewed: true };
+        setIdx(i);
+        return;
+      }
     }
   }, [events, order, pos]);
 
@@ -507,9 +540,12 @@ export default function FlightValidator({ active }) {
     const cleared = changes[field] == null;
     const ready = advance === 'verdict' ? field === 'verdict'
       : advance === 'complete' ? Boolean(next.verdict && next.displaced && next.partner_contact) : false;
-    const following = order[pos + 1];
-    if (!cleared && ready && pos >= 0 && following != null) setTimeout(() => setIdx(following), 150);
-  }, [event, save, advance, order, pos]);
+    const q = pos >= 0 ? stepPlace(order, events, clipRef.current, pos + 1, 1) : null;
+    if (!cleared && ready && q != null) {
+      navRef.current = { dir: 1, unreviewed: false };
+      setTimeout(() => setIdx(order[q]), 150);
+    }
+  }, [event, events, save, advance, order, pos]);
 
   // ── keyboard ──
   useEffect(() => {
@@ -575,6 +611,11 @@ export default function FlightValidator({ active }) {
           <div className="readout" style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>
             <span><b data-flight-pos>{events.length ? pos + 1 : 0}</b> / {events.length}</span>
             <span>reviewed <b data-flight-reviewed>{nReviewed}</b> / {events.length}</span>
+            {nNoVideo > 0 && (
+              <span data-flight-no-video={nNoVideo} title="candidates whose chunk is not in the fly's movie and cannot be encoded (no single-animal video, or the encoding failed): stepped over, left unreviewed">
+                · <b>{nNoVideo}</b> without video (skipped)
+              </span>
+            )}
           </div>
         </div>
         <div className="card-body pe-controls">
@@ -659,9 +700,11 @@ export default function FlightValidator({ active }) {
             <video ref={videoRef} muted playsInline controls data-flight-video
                    onLoadedMetadata={(e) => { const v = e.currentTarget; if (v.videoWidth && v.videoHeight) setAspect(v.videoWidth / v.videoHeight); }}
                    style={{ width: '100%', height: '100%', background: '#000' }} />
-            {mediaError && <div className="leg-video-error" data-flight-media-error>{mediaError}</div>}
+            {(clipNote || mediaError) && (
+              <div className="leg-video-error" data-flight-media-error data-clip-state={clip?.state || 'checking'}>{clipNote || mediaError}</div>
+            )}
           </div>
-          <ClipBar win={mediaError ? null : win} playT={playT} onSeek={seekTo} fps={fps} />
+          <ClipBar win={mediaError || clipNote ? null : win} playT={playT} onSeek={seekTo} fps={fps} />
         </div>
         <div className="leg-trace-col">
           {event && (
@@ -750,8 +793,11 @@ export default function FlightValidator({ active }) {
             </thead>
             <tbody>
               {order.map((i) => [i, events[i]]).filter(([, e]) => e).map(([i, e]) => (
-                <tr key={keyOf(e)} className={i === idx ? 'selected' : undefined} onClick={() => setIdx(i)}>
-                  <td>{i + 1}</td>
+                <tr key={keyOf(e)} className={i === idx ? 'selected' : undefined}
+                    onClick={() => { navRef.current = { dir: 0 }; setIdx(i); }}>
+                  <td title={isNoVideo(clipStatuses, e) ? `no video: ${clipStatuses[clipKey(e)].reason || ''}` : undefined}>
+                    {i + 1}{isNoVideo(clipStatuses, e) ? ' ⊘' : ''}
+                  </td>
                   {selection !== 'fly' && <td>{e.fly.split('__').length > 1 ? `${e.fly.split('__')[0].replace(/^FlyHostel/, 'FH')} · ${e.fly.split('__').pop()}` : e.fly}</td>}
                   <td>{formatZT(e.start)}</td>
                   <td>{((e.end - e.start) * 1000).toFixed(0)} ms</td>
