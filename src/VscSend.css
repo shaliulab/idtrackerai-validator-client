@@ -1,0 +1,20 @@
+/* "Send to VSC" of the Data collector's Fetch card (VscSend.js) */
+.vsc-panel { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--surface-2); }
+.vsc-title { font-weight: 600; }
+.vsc-dest { font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
+.vsc-settings { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.vsc-settings .vsc-wide input { width: 320px; max-width: 100%; }
+.vsc-problem { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px 32px 8px 10px;
+  border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); }
+.vsc-problem.vsc-error { border-color: #e07b00; }
+.vsc-problem [data-vsc-error] { font-weight: 600; }
+.vsc-problem .mon-command pre { white-space: pre-wrap; word-break: break-all; }
+.vsc-close { position: absolute; top: 4px; right: 4px; padding: 0 6px; }
+.vsc-cell { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.vsc-cell .dm-status { margin: 0; }
+
+@media (max-width: 760px) {
+  .vsc-settings .field, .vsc-settings .vsc-wide input { width: 100%; }
+  .vsc-panel .toolbar > button { flex: 1 1 auto; }
+}

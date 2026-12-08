@@ -4,6 +4,8 @@
 //   1. Fetch from cv2: the experiments of a date on cv2 and what a fetch copies (chunks before
 //      ZT `zt_limit`, fh-collector-zt), rsync as a job (/api/collector/*, data_collector.py),
 //      now or at a scheduled time (Schedule…, /api/collector/schedule, run by the server).
+//      Send to VSC (VscSend.js): the folders here pushed to the VSC's $FLYHOSTEL_VIDEOS, one
+//      experiment (→ VSC per row) or every one of the date; the pull command when the VSC firewall blocks it.
 //   2. Segmentation settings: roi-proposer + the editor (SegmentationEditor.js).
 //   3. Crop arenas: imgstore-crop-arenas once arenas.toml is saved (recordings split into arenas),
 //      through the GPU queue (GpuQueue.js, below "Running now").
@@ -17,6 +19,7 @@ import { useConsole } from './MessageConsole';
 import SegmentationEditor from './SegmentationEditor';
 import GpuQueueCard from './GpuQueue';
 import IdtrackeraiCsvCard from './IdtrackeraiCsv';
+import { useVsc, VscPanel, VscCell } from './VscSend';
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const errorOf = (err) => err.response?.data?.error ?? err.message;
@@ -302,6 +305,7 @@ function FetchCard({ active, onEdit, editing, onOpenExperiment }) {
   const [scheduling, setScheduling] = useState(false);
   const [scheduleAt, setScheduleAt] = useState(defaultScheduleTime);
   const tracked = useRef(new Set());
+  const vsc = useVsc(active);
 
   useEffect(() => store('fh-collector-date', date || null), [date]);
   useEffect(() => store('fh-collector-zt', String(ztLimit)), [ztLimit]);
@@ -474,6 +478,7 @@ function FetchCard({ active, onEdit, editing, onOpenExperiment }) {
           </div>
         )}
         <ScheduledFetches schedule={schedule} onCancel={cancelSchedule} onNow={scheduleNow} />
+        <VscPanel vsc={vsc} experiments={listing?.experiments || []} date={listing?.date} />
         {error && <div className="ov-warn">{error}</div>}
         {listing && (
           <div className="ov-scroll">
@@ -493,6 +498,7 @@ function FetchCard({ active, onEdit, editing, onOpenExperiment }) {
                   <th>To fetch</th>
                   <th title="Has a database: idtrackerai has tracked it (or some of its arenas)">Analyzed</th>
                   <th title="Its database (or some of its arenas') holds the validated tables ROI_0_VAL and IDENTITY_VAL">Validated</th>
+                  <th title="Last Send to VSC of the folder here">VSC</th>
                   <th />
                 </tr>
               </thead>
@@ -526,6 +532,7 @@ function FetchCard({ active, onEdit, editing, onOpenExperiment }) {
                       <td>{e.missing_bytes ? gb(e.missing_bytes) : '–'}</td>
                       <td>{e.local ? <AnalyzedBadge databases={e.databases} /> : '–'}</td>
                       <td>{e.local ? <ValidatedBadge databases={e.databases} /> : '–'}</td>
+                      <td><VscCell vsc={vsc} experiment={e.experiment} local={e.local} fetching={e.fetching} /></td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         <button disabled={!e.local} onClick={() => onEdit(e.experiment)} title="Edit its idtrackerai settings below">Settings ▸</button>{' '}
                         <button disabled={!e.local} onClick={() => onOpenExperiment(e.experiment)} title="Open it in the Group viewer">Open</button>
@@ -537,7 +544,7 @@ function FetchCard({ active, onEdit, editing, onOpenExperiment }) {
                     </tr>
                   );
                 })}
-                {!experiments.length && <tr><td colSpan={11} className="sc-muted">No experiment recorded on {listing.date}</td></tr>}
+                {!experiments.length && <tr><td colSpan={12} className="sc-muted">No experiment recorded on {listing.date}</td></tr>}
               </tbody>
             </table>
           </div>

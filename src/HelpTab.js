@@ -1460,6 +1460,17 @@ export default function HelpTab() {
               shows cv2's folders in the browser. Experiments that are here but no longer on cv2 are listed too, marked{' '}
               <i>only here</i> (chunks counted in the local folder, nothing to fetch), so their settings can still be made;
               when cv2 cannot be reached only the experiments here are listed.</li>
+            <li><b>Send to VSC</b> (the <i>VSC</i> bar of the same card): copies experiment folders that are here to the VSC, into its{' '}
+              <code>$FLYHOSTEL_VIDEOS</code> with the same <code>FlyHostelN/NX/&lt;date&gt;/</code> layout: <i>→ VSC</i> on a row sends that
+              experiment, <i>Send N of &lt;date&gt; to VSC</i> every one of the day (all FlyHostels). One rsync per experiment, followed in the
+              console; files already there are skipped and a transfer that was cut off goes on where it stopped, so pressing Send again is
+              safe. The <i>VSC</i> column shows the last send (✓ / ✗ with the time). The VSC only lets this computer in after you sign in at{' '}
+              <a href="https://firewall.vscentrum.be/" target="_blank" rel="noreferrer">firewall.vscentrum.be</a> with your KU Leuven
+              authenticator: each send checks the connection first (<i>Check connection</i> does it alone) and, when the firewall is closed,
+              says so and shows the rsync command that pulls the same experiments from the VSC instead (<i>Copy</i>, run it on the VSC);{' '}
+              <i>Command for the VSC</i> shows it anytime. <i>⚙ Settings</i>: VSC host (an ssh alias of this computer, <code>login</code>),
+              user (empty: from <code>~/.ssh/config</code>), VSC folder (empty: the VSC's own <code>$FLYHOSTEL_VIDEOS</code>, read at each
+              check) and this computer's name on the VSC (for the pull command).</li>
             <li><b>Segmentation settings</b> (<i>Settings ▸</i> on a row, <i>arena K</i> for the arenas cropped out of an arena
               experiment): <b>Propose with roi-proposer</b> writes <code>&lt;date&gt;.toml</code> and <code>landmarks.toml</code>{' '}
               (<code>arenas.toml</code> for an arena experiment): ROIs found by its model, the other settings copied from the latest
