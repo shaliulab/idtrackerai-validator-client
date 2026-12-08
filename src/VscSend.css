@@ -14,7 +14,20 @@
 .vsc-cell { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 .vsc-cell .dm-status { margin: 0; }
 
+.vsc-conn { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.vsc-conn .dm-status { margin: 0; }
+.vsc-login { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: var(--radius);
+  border: 2px solid #e07b00; background: var(--surface); }
+.vsc-login-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.vsc-link { display: block; padding: 10px 12px; border-radius: var(--radius); border: 1px solid var(--border);
+  background: var(--surface-2); font-weight: 600; overflow-wrap: anywhere; word-break: break-all; }
+.vsc-prompt { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.vsc-prompt input { flex: 1 1 160px; min-width: 0; }
+.vsc-output { max-height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 12px; margin: 4px 0 0; }
+.vsc-linkbtn { background: none; border: none; padding: 0; color: var(--text-muted, inherit); cursor: pointer; }
+
 @media (max-width: 760px) {
+  .vsc-link { padding: 14px 12px; font-size: 15px; }
   .vsc-settings .field, .vsc-settings .vsc-wide input { width: 100%; }
   .vsc-panel .toolbar > button { flex: 1 1 auto; }
 }

@@ -1466,11 +1466,15 @@ export default function HelpTab() {
               console; files already there are skipped and a transfer that was cut off goes on where it stopped, so pressing Send again is
               safe. The <i>VSC</i> column shows the last send (✓ / ✗ with the time). The VSC only lets this computer in after you sign in at{' '}
               <a href="https://firewall.vscentrum.be/" target="_blank" rel="noreferrer">firewall.vscentrum.be</a> with your KU Leuven
-              authenticator: each send checks the connection first (<i>Check connection</i> does it alone) and, when the firewall is closed,
+              authenticator, and each login then asks for a two-factor approval. So first press <b>Connect to VSC</b>: the bar shows the
+              link the VSC sends (open it, also on your phone, and approve it in the KU Leuven authenticator app; if ssh asks something
+              else, the question appears with a box to answer it), and once approved it says <i>connected until HH:MM</i> (8 hours, see
+              Settings). Every check and send in that time reuses this one login, with no new approval; <i>Disconnect</i> ends it. Each
+              send checks the connection first (<i>Check connection</i> does it alone) and, when the firewall is closed,
               says so and shows the rsync command that pulls the same experiments from the VSC instead (<i>Copy</i>, run it on the VSC);{' '}
               <i>Command for the VSC</i> shows it anytime. <i>⚙ Settings</i>: VSC host (an ssh alias of this computer, <code>login</code>),
               user (empty: from <code>~/.ssh/config</code>), VSC folder (empty: the VSC's own <code>$FLYHOSTEL_VIDEOS</code>, read at each
-              check) and this computer's name on the VSC (for the pull command).</li>
+              check), this computer's name on the VSC (for the pull command) and the hours one Connect to VSC lasts.</li>
             <li><b>Segmentation settings</b> (<i>Settings ▸</i> on a row, <i>arena K</i> for the arenas cropped out of an arena
               experiment): <b>Propose with roi-proposer</b> writes <code>&lt;date&gt;.toml</code> and <code>landmarks.toml</code>{' '}
               (<code>arenas.toml</code> for an arena experiment): ROIs found by its model, the other settings copied from the latest
