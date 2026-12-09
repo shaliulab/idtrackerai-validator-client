@@ -28,6 +28,7 @@ const ITEM_COLORS = {
   running: '#1f77b4',
   done: '#2ca02c',
   skipped: '#ff7f0e',
+  stopped: '#ff7f0e',
 };
 
 // Two contexts: reporting functions are stable, so components that only report

@@ -31,3 +31,4 @@
   .vsc-settings .field, .vsc-settings .vsc-wide input { width: 100%; }
   .vsc-panel .toolbar > button { flex: 1 1 auto; }
 }
+.vsc-sending { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }

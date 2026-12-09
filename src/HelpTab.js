@@ -137,6 +137,7 @@ const SHORTCUTS = [
   ]],
   ['Flight', [
     [<><Key>1</Key>–<Key>9</Key></>, 'Verdict: flight, jump, aborted flight, wing display, walk / run, pose error, other, unsure, groom (same key again removes it)'],
+    [<Key>t</Key>, 'Verdict: tumbling (the fly tumbles / rolls over or falls, no take-off)'],
     [<><Key>d</Key> / <Key>Shift</Key>+<Key>D</Key></>, 'Displaced: yes / no'],
     [<><Key>c</Key> / <Key>Shift</Key>+<Key>C</Key> / <Key>x</Key></>, 'Partner contact: yes / no / no other fly'],
     [<><Key>,</Key> / <Key>.</Key></>, 'One movie frame back / forward (pauses)'],
@@ -551,7 +552,7 @@ export default function HelpTab() {
               <b>Review:</b> <i>flight</i> (takes off and flies), <i>jump</i> (leaves the ground without sustained flight),{' '}
               <i>aborted flight</i> (wings open / take-off posture but does not leave, or lands right away in place), <i>wing
               display</i> (wings opened for another reason: threat, scissoring), <i>walk / run</i> (no take-off),{' '}
-              <i>pose error</i> (nothing happens: pose / tracking glitch), <i>other</i>, <i>unsure</i>, <i>groom</i> (9: grooming, wing cleaning, no take-off); <i>displaced</i> yes / no;{' '}
+              <i>pose error</i> (nothing happens: pose / tracking glitch), <i>other</i>, <i>unsure</i>, <i>groom</i> (9: grooming, wing cleaning, no take-off), <i>tumbling</i> (t: the fly tumbles / rolls over or falls, loses footing, no take-off); <i>displaced</i> yes / no;{' '}
               <i>partner contact</i> yes / no / no other fly; notes. Every change is saved at once
               (<code>flight_annotations.db</code>, next to <code>leg_annotations.db</code>), with your user name.
             </li>
@@ -1464,7 +1465,9 @@ export default function HelpTab() {
               <code>$FLYHOSTEL_VIDEOS</code> with the same <code>FlyHostelN/NX/&lt;date&gt;/</code> layout: <i>→ VSC</i> on a row sends that
               experiment, <i>Send N of &lt;date&gt; to VSC</i> every one of the day (all FlyHostels). One rsync per experiment, followed in the
               console; files already there are skipped and a transfer that was cut off goes on where it stopped, so pressing Send again is
-              safe. The <i>VSC</i> column shows the last send (✓ / ✗ with the time). The VSC only lets this computer in after you sign in at{' '}
+              safe. <b>■ Stop</b> (next to <i>sending N</i> while a send runs, from any browser) ends it: the experiment being sent stops
+              (its partial file stays on the VSC, so sending again goes on from it), the next ones are not started, Connect to VSC stays
+              connected. The <i>VSC</i> column shows the last send (✓ / ✗, ■ stopped, with the time). The VSC only lets this computer in after you sign in at{' '}
               <a href="https://firewall.vscentrum.be/" target="_blank" rel="noreferrer">firewall.vscentrum.be</a> with your KU Leuven
               authenticator, and each login then asks for a two-factor approval. So first press <b>Connect to VSC</b>: the bar shows the
               link the VSC sends (open it, also on your phone, and approve it in the KU Leuven authenticator app; if ssh asks something

@@ -41,6 +41,13 @@ export function useVsc(active) {
     const timer = setInterval(refresh, every);
     return () => clearInterval(timer);
   }, [active, connState, refresh]);
+  // a send runs (here or in another browser): its experiments and Stop every 5 s
+  const sendingNow = Boolean(state?.sending?.length);
+  useEffect(() => {
+    if (!active || !sendingNow) return undefined;
+    const timer = setInterval(refresh, 5000);
+    return () => clearInterval(timer);
+  }, [active, sendingNow, refresh]);
 
   const post = async (path, body, what) => {
     try {
@@ -105,7 +112,11 @@ export function useVsc(active) {
       const job = unwrap((await api.post('/api/collector/vsc/send', { experiments })).data);
       refresh();
       const done = await trackJob(job);
-      if (done?.status === 'done') log('success', `Sent ${experiments.length} experiment(s) to the VSC`);
+      const stopped = done?.result?.stopped || [];
+      if (done?.status === 'done' && stopped.length) {
+        log('warning', `Send to VSC stopped: ${experiments.length - stopped.length} of ${experiments.length} sent; `
+                       + 'sending again goes on where it stopped');
+      } else if (done?.status === 'done') log('success', `Sent ${experiments.length} experiment(s) to the VSC`);
       else if (done?.result?.command) {
         setProblem({ error: done.items.find((i) => i.error)?.error || done.error, kind: 'failed',
                      command: done.result.command, experiments: done.result.failed, firewall_url: state?.firewall_url });
@@ -120,6 +131,13 @@ export function useVsc(active) {
     }
   };
 
+  const stopSend = async () => {
+    if (!window.confirm('Stop the send to the VSC?\n\nThe experiment being sent stops now (what was copied is kept on the VSC, '
+                        + 'sending again goes on from there) and the ones after it are not started.')) return;
+    const data = await post('/api/collector/vsc/send/stop', {}, 'Stop send');
+    if (data) log('info', 'Stopping the send to the VSC…');
+  };
+
   const save = async (values) => {
     try {
       const data = unwrap((await api.post('/api/collector/vsc/settings', values)).data);
@@ -132,7 +150,7 @@ export function useVsc(active) {
     }
   };
 
-  return { state, problem, setProblem, checking, busy, refresh, check, send, showCommand, save,
+  return { state, problem, setProblem, checking, busy, refresh, check, send, stopSend, showCommand, save,
            connect, respond, cancelConnect, disconnect };
 }
 
@@ -320,7 +338,17 @@ export function VscPanel({ vsc, experiments, date }) {
         </button>
         <button onClick={() => setEditing((v) => !v)} data-action="vsc-settings" title="VSC host, user, folder">⚙ Settings</button>
         <span className="spacer" style={{ flex: 1 }} />
-        <button className="btn-primary" disabled={!here.length || vsc.busy} onClick={() => vsc.send(here)} data-action="vsc-send-date"
+        {state.sending?.length > 0 && (
+          <span className="vsc-sending" data-vsc-sending={state.sending.length}>
+            <i className="fa fa-spinner fa-spin" style={{ marginRight: 6 }} />
+            {state.stopping ? 'stopping' : 'sending'} {state.sending.length}
+            <button className="btn-danger" onClick={vsc.stopSend} disabled={state.stopping} data-action="vsc-send-stop"
+                    title="Stop the send: the experiment being sent stops (its partial file is kept on the VSC, a later send goes on from it), the next ones are not started; the Connect to VSC connection stays">
+              ■ Stop
+            </button>
+          </span>
+        )}
+        <button className="btn-primary" disabled={!here.length || vsc.busy || state.sending?.length > 0} onClick={() => vsc.send(here)} data-action="vsc-send-date"
                 title={`rsync every experiment of ${date} that is here to the VSC (only missing or changed files)`}>
           <i className="fa fa-upload" style={{ marginRight: 6 }} />Send {here.length} of {date || 'this date'} to VSC
         </button>
@@ -372,9 +400,11 @@ export function VscCell({ vsc, experiment, local, fetching }) {
     <span className="vsc-cell" data-vsc-row={experiment}>
       {sending ? <span className="dm-status dm-warn">sending</span>
         : sent && (
-          <span className={`dm-status ${sent.status === 'done' ? 'dm-ok' : 'dm-bad'}`} data-vsc-sent={sent.status}
-                title={sent.status === 'done' ? `Sent to ${sent.to} in ${sent.seconds} s` : `${sent.to}: ${sent.error}`}>
-            {sent.status === 'done' ? '✓' : '✗'} {when(sent.at)}
+          <span className={`dm-status ${sent.status === 'done' ? 'dm-ok' : sent.status === 'stopped' ? 'dm-warn' : 'dm-bad'}`}
+                data-vsc-sent={sent.status}
+                title={sent.status === 'done' ? `Sent to ${sent.to} in ${sent.seconds} s`
+                  : sent.status === 'stopped' ? `Stopped (${sent.to}): ${sent.error}` : `${sent.to}: ${sent.error}`}>
+            {sent.status === 'done' ? '✓' : sent.status === 'stopped' ? '■' : '✗'} {when(sent.at)}
           </span>
         )}
       <button disabled={!local || fetching || vsc.busy} onClick={() => vsc.send([experiment])} data-action="vsc-send"

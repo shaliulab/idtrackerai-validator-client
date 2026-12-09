@@ -20,16 +20,18 @@ const GAP = 12;
 const DEFAULT_FPS = 47;
 const WING_REST = 0.3;     // wing_sep_bl of folded wings (body lengths)
 
+// key: 1–9 in the order of v1.18.0 (stored values and keys unchanged), then letters free in the tab
 export const VERDICTS = [
-  { id: 'flight', label: 'flight', help: 'takes off and flies', color: '#0072B2' },
-  { id: 'jump', label: 'jump', help: 'leaves the ground without sustained flight', color: '#56B4E9' },
-  { id: 'aborted_flight', label: 'aborted flight', help: 'starts a flight (wings open, take-off posture) but does not leave, or lands right away in place', color: '#E69F00' },
-  { id: 'wing_display', label: 'wing display', help: 'wings opened for another reason: threat, scissoring (wing cleaning: groom)', color: '#CC79A7' },
-  { id: 'walk', label: 'walk / run', help: 'fast walking or running, no take-off', color: '#009E73' },
-  { id: 'pose_error', label: 'pose error', help: 'nothing happens: pose / tracking glitch', color: '#D55E00' },
-  { id: 'other', label: 'other', help: 'something else (write it in the notes)', color: '#999999' },
-  { id: 'unsure', label: 'unsure', help: 'cannot tell', color: '#F0E442' },
-  { id: 'groom', label: 'groom', help: 'grooming: wing cleaning (legs sweep the wings), no take-off', color: '#882255' },
+  { key: '1', id: 'flight', label: 'flight', help: 'takes off and flies', color: '#0072B2' },
+  { key: '2', id: 'jump', label: 'jump', help: 'leaves the ground without sustained flight', color: '#56B4E9' },
+  { key: '3', id: 'aborted_flight', label: 'aborted flight', help: 'starts a flight (wings open, take-off posture) but does not leave, or lands right away in place', color: '#E69F00' },
+  { key: '4', id: 'wing_display', label: 'wing display', help: 'wings opened for another reason: threat, scissoring (wing cleaning: groom)', color: '#CC79A7' },
+  { key: '5', id: 'walk', label: 'walk / run', help: 'fast walking or running, no take-off', color: '#009E73' },
+  { key: '6', id: 'pose_error', label: 'pose error', help: 'nothing happens: pose / tracking glitch', color: '#D55E00' },
+  { key: '7', id: 'other', label: 'other', help: 'something else (write it in the notes)', color: '#999999' },
+  { key: '8', id: 'unsure', label: 'unsure', help: 'cannot tell', color: '#F0E442' },
+  { key: '9', id: 'groom', label: 'groom', help: 'grooming: wing cleaning (legs sweep the wings), no take-off', color: '#882255' },
+  { key: 't', id: 'tumbling', label: 'tumbling', help: 'the fly tumbles / rolls over or falls (loses footing), no take-off', color: '#44AA99' },
 ];
 // does the fly end somewhere else? (d / Shift+D)
 const DISPLACED = [
@@ -552,8 +554,8 @@ export default function FlightValidator({ active }) {
     if (!active) return undefined;
     const onKey = (e) => {
       if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-      const n = Number(e.key);
-      if (n >= 1 && n <= VERDICTS.length) { e.preventDefault(); setField('verdict', VERDICTS[n - 1].id); return; }
+      const v = VERDICTS.find((x) => x.key === e.key);
+      if (v) { e.preventDefault(); setField('verdict', v.id); return; }
       const d = DISPLACED.find((x) => x.key === e.key);
       if (d) { e.preventDefault(); setField('displaced', d.id); return; }
       const c = CONTACT.find((x) => x.key === e.key);
@@ -725,14 +727,14 @@ export default function FlightValidator({ active }) {
           <div className="toolbar">
             <span className="pe-group">
               What happens?
-              {VERDICTS.map((v, i) => {
+              {VERDICTS.map((v) => {
                 const on = event?.verdict === v.id;
                 return (
-                  <button key={v.id} title={`${v.help} (${i + 1})`} onClick={() => setField('verdict', v.id)} disabled={!event}
+                  <button key={v.id} title={`${v.help} (${v.key})`} onClick={() => setField('verdict', v.id)} disabled={!event}
                           className="leg-verdict" data-flight-field="verdict" data-flight-value={v.id} aria-pressed={on}
                           style={{ padding: '3px 8px', background: on ? v.color : 'var(--btn-bg)', color: on ? '#000' : 'var(--text)',
                                    border: on ? '2px solid var(--text)' : '1px solid var(--border-strong)', fontWeight: on ? 'bold' : 'normal' }}>
-                    <span className="leg-key">{i + 1}</span>{v.label}
+                    <span className="leg-key">{v.key}</span>{v.label}
                   </button>
                 );
               })}
@@ -753,14 +755,14 @@ export default function FlightValidator({ active }) {
           {help && (
             <div className="fl-help" data-flight-help>
               <dl>
-                {VERDICTS.map((v, i) => (
-                  <React.Fragment key={v.id}><dt><span className="leg-key">{i + 1}</span>{v.label}</dt><dd>{v.help}</dd></React.Fragment>
+                {VERDICTS.map((v) => (
+                  <React.Fragment key={v.id}><dt><span className="leg-key">{v.key}</span>{v.label}</dt><dd>{v.help}</dd></React.Fragment>
                 ))}
                 <dt>displaced</dt><dd>the fly ends somewhere else (d yes / ⇧d no)</dd>
                 <dt>partner contact</dt><dd>contact with another fly during the candidate or the second before (c yes / ⇧c no / x no other fly)</dd>
               </dl>
               <div className="fl-keys">
-                keys: <b>1–9</b> verdict (again: clear) · <b>0</b> clear the review · <b>,</b> / <b>.</b> one frame back / forward ·{' '}
+                keys: <b>1–9</b>, <b>t</b> verdict (again: clear) · <b>0</b> clear the review · <b>,</b> / <b>.</b> one frame back / forward ·{' '}
                 <b>Space</b> play/pause · <b>Enter</b> replay · <b>←/→</b> candidates · <b>n</b> / <b>⇧n</b> next / previous unreviewed ·
                 click the clip bar or the traces to seek · <b>?</b> this help
               </div>
