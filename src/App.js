@@ -10,6 +10,7 @@ import FramePlayer from './framePlayer';
 import { BlobsTable } from './blobs_table';
 import FrameJump from './FrameJump';
 import SelectComponent, { postLoad } from './selectComponent';
+import { rememberExperiment, rememberFrame, viewFrame } from './view';
 import CardResizer from './CardResizer';
 import Splitter from './Splitter';
 import { useIsNarrow, useMediaQuery } from './layout';
@@ -154,7 +155,9 @@ function Logos() {
 
 function App() {
   const [frame, setFrame] = useState(PLACEHOLDER_IMAGE);
-  const [frameNumber, setFrameNumber] = useState(FIRST_FRAME);
+  // a reloaded tab goes back to the frame it showed (sessionStorage, per tab as its experiment: view.js)
+  const [frameNumber, setFrameNumber] = useState(() => viewFrame() ?? FIRST_FRAME);
+  useEffect(() => { rememberFrame(frameNumber); }, [frameNumber]);
   const [trackingData, setTrackingData] = useState([]);
   const [trackingPoseData, setTrackingPoseData] = useState({});
   const [contoursData, setContoursData] = useState([]);
@@ -407,6 +410,7 @@ function App() {
       const { data } = await api.get('/api/current_experiment');
       const info = typeof data === 'string' ? JSON.parse(data) : data;
       setCurrentExperiment(info?.experiment ?? null);
+      if (info?.experiment) rememberExperiment(info.experiment);   // this tab's (view.js)
       setExperimentInfo({ has_database: info?.has_database ?? true, has_blobs: !!info?.has_blobs, bundle: !!info?.bundle });
     } catch {
       setCurrentExperiment(null);

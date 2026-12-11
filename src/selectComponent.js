@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import CreatableSelect from 'react-select/creatable';
 import api from './api';
+import { rememberExperiment } from './view';
 import { FIRST_FRAME } from './constants';
 import { useConsole } from './MessageConsole';
 import { copyText } from './utils';
@@ -46,7 +47,10 @@ const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 export async function postLoad(experiment) {
   checkCanLoad();
   const response = await api.post('/api/load', { experiment });
-  return unwrap(response.data);
+  const data = unwrap(response.data);
+  // this tab's experiment (view.js): kept across reloads and server restarts
+  rememberExperiment(data?.experiment || experiment);
+  return data;
 }
 
 

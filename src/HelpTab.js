@@ -208,7 +208,11 @@ export default function HelpTab() {
           <ol>
             <li>
               <b>Load an experiment.</b> Choose one in <i>Browse available experiments…</i>
-              in the top bar. All tabs follow the loaded experiment. Experiments not analyzed
+              in the top bar. All tabs follow the loaded experiment. Each browser tab (and each
+              computer or phone) has its own: loading an experiment here does not change what others
+              are looking at, two tabs can show two experiments side by side, and reloading a tab keeps
+              its experiment and frame. A new tab starts with the experiment this browser loaded last.
+              Experiments not analyzed
               yet (no database, listed under <i>No database</i>, or <i>Open</i> in the
               Overview) show their recording and, once idtrackerai has started on them, its
               blobs; the PE and Ethograms tabs are grayed out for them. Next to the picker,{' '}
@@ -221,7 +225,7 @@ export default function HelpTab() {
               identities from the validated tables (<code>IDENTITY_VAL</code>,{' '}
               <code>ROI_0_VAL</code>) instead of the raw tracking. Each experiment starts on
               the validated tables when it has more than one fly and they exist. Your
-              choice lasts until the next experiment is loaded.
+              choice (for this browser tab only) lasts until the next experiment is loaded.
               The <i>Tracking</i> menu next to it switches from the database to{' '}
               <i>blobs_collection</i>: the blobs idtrackerai saved for the displayed chunk
               (<code>idtrackerai/session_&lt;chunk&gt;/</code>, most advanced step), handy to
