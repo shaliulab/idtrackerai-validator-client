@@ -4,12 +4,14 @@
 
 import React from 'react';
 import UpdateCheck from './UpdateCheck';
+import TutorialVideos from './TutorialVideos';
 
 const Key = ({ children }) => <kbd className="help-kbd">{children}</kbd>;
 
 const SECTIONS = [
   { id: 'help-overview', title: 'What this app is for' },
   { id: 'help-start', title: 'Getting started' },
+  { id: 'help-videos', title: 'Video tutorials' },
   { id: 'help-updates', title: 'Updates' },
   { id: 'help-viewer', title: 'Group viewer' },
   { id: 'help-pe', title: 'Proboscis extension (PE)' },
@@ -246,6 +248,13 @@ export default function HelpTab() {
             <code>*</code> means it ran with uncommitted changes. Include it when you report a problem.
             Click it to check for updates.
           </p>
+        </Section>
+
+        <Section id="help-videos" title="Video tutorials">
+          <p>
+            Short screen recordings of the app in use, with captions (no sound). Click a chapter to jump there.
+          </p>
+          <TutorialVideos />
         </Section>
 
         <Section id="help-updates" title="Updates">
@@ -814,6 +823,11 @@ export default function HelpTab() {
         </Section>
 
         <Section id="help-annotate" title="Annotate">
+          <p className="help-note">
+            New to the tab? The <button className="help-link" onClick={() => document.getElementById('help-videos')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Annotate
+            tab video</button> (8½ min, under Video tutorials) shows boxes, tracks, copying, problem regions, tags, the
+            integration checks and the pre-download.
+          </p>
           <p>
             Validation of multi-fly experiments with boxes, in place of CVAT (which stays available). Each fly gets one box
             labelled with its <b>local identity</b> (1…N, the labels of the CVAT tasks). The list holds the failed scenes of the

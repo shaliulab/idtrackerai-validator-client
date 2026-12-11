@@ -347,6 +347,38 @@ input[type="checkbox"] { accent-color: var(--accent); }
   border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px;
   background: var(--surface-2); color: var(--text);
 }
+.help-link { border: none; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
+/* Video tutorials (TutorialVideos.js) */
+.tut + .tut { margin-top: 18px; }
+.tut h3 { margin: 6px 0 4px; }
+.tut-len { font-weight: 400; color: var(--subtext); font-size: 13px; margin-left: 6px; }
+.tut-body { display: flex; gap: 16px; align-items: flex-start; }
+.tut-player { flex: 1 1 auto; min-width: 0; }
+.tut-player video { display: block; width: 100%; aspect-ratio: 16 / 10; background: #000; border-radius: var(--radius); }
+.tut-chapters { flex: 0 0 270px; list-style: none; margin: 0 !important; padding: 0 !important; }
+.tut-chapters li { margin: 0 !important; }
+.tut-chapters button {
+  display: flex; gap: 10px; width: 100%; text-align: left; padding: 5px 8px; border: none; border-radius: 6px;
+  background: none; color: var(--text); font: inherit; font-size: 13px; line-height: 1.35; cursor: pointer;
+}
+.tut-chapters button:hover:not(:disabled) { background: var(--btn-hover); color: var(--accent); }
+.tut-chapters button:disabled { cursor: default; color: var(--subtext); }
+.tut-chapters button.tut-on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.tut-t { flex: 0 0 3.2em; font-variant-numeric: tabular-nums; color: var(--subtext); }
+.tut-missing {
+  display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 16px 18px;
+  aspect-ratio: 16 / 10; justify-content: center; box-sizing: border-box;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-2); font-size: 13px;
+}
+.tut-error { color: var(--danger); overflow-wrap: anywhere; }
+.tut-hint { color: var(--subtext); font-size: 13px; overflow-wrap: anywhere; }
+.tut-bar { width: 100%; max-width: 360px; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.tut-bar > div { height: 100%; background: var(--accent); }
+@media (max-width: 900px) {
+  .tut-body { flex-direction: column; }
+  .tut-chapters { flex: none; width: 100%; }
+  .tut-missing { aspect-ratio: auto; }
+}
 .help-pending { font-style: italic; font-weight: 600; background: #ffd54f; color: #333; padding: 0 4px; border-radius: 3px; }
 /* Updates section of the How to use tab (UpdateCheck.js) */
 .upd { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
