@@ -191,9 +191,24 @@ function ProgressBar({ item, theme }) {
       <span style={{ width: 70, color: ITEM_COLORS[item.status] }}>
         {item.status === 'running' ? `${pct}%` : item.status}
       </span>
-      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+            title={item.stage ? `${item.name}: ${item.stage}` : undefined}>
+        {item.name}
+        {item.status === 'running' && item.stage && (
+          <span data-job-stage style={{ color: theme.subtext }}>
+            {' · '}{item.stage}{item.stage_for >= 60 ? ` (${formatDuration(item.stage_for)})` : ''}
+          </span>
+        )}
+      </span>
     </div>
   );
+}
+
+// "4 min", "1 h 12 min": how long the step named by the job (item.stage) has been running
+function formatDuration(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 // The panel itself; rendered inside the app so it can follow the app's theme.

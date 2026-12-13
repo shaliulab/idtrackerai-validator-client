@@ -236,8 +236,9 @@ export default function HelpTab() {
             </li>
             <li>
               <b>Watch the console.</b> The panel at the bottom shows messages, errors and the
-              progress of long jobs, such as video exports. Click its title to fold it and
-              drag its top edge to resize it.
+              progress of long jobs, such as video exports. Next to a bar, the step running now (e.g. Integrate's
+              "Building report (jumps, missing tracks)" after its bars reach 99 %) and, after a minute, for how long.
+              Click its title to fold it and drag its top edge to resize it.
             </li>
             <li>
               <b>Resize cards.</b> Most cards with a list or a table (Tracking, Navigation, ROIs,
