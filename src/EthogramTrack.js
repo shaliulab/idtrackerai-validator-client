@@ -10,7 +10,8 @@
 // spent in that behavior (a single second still shows faintly); zoomed in, each
 // second is a block, optionally shaded by the classifier's score.
 //
-// Below the rows, the fly's deepethogram (DEG) labels (runs of movie seconds, see
+// Below the rows, the fly's leg events as keypoints (LegEvents.js: colour = rejection call, ▲ leg touches the partner, ▼ the
+// partner touches the fly, dot = reviewed; a click opens one), then the fly's deepethogram (DEG) labels (runs of movie seconds, see
 // deg_labels.py) and the selection being labelled: Shift+drag selects seconds.
 
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
@@ -43,6 +44,9 @@ const ROW_H = 30;
 const AXIS_H = 24;
 const OVERVIEW_H = 26;
 const LABELS_H = 22;
+const LEGS_H = 26;
+const LEG_HIT_PX = 7;                 // a click / hover this close to a leg event picks it
+const LEG_COLORS = { rejection: '#009E73', other: '#8C8C8C', touch: '#E69F00', partner: '#CC79A7' };
 export const MIN_VIEW_WIDTH = 10;     // s
 const DRAG_THRESHOLD = 4;             // px moved before a press is a pan, not a click
 
@@ -143,12 +147,14 @@ function useCanvas(canvas, width, height) {
 
 export default function EthogramTrack({
   data, view, onView, cursorT, onSeek, frameOf, chunksize, shade, minBout, themeName,
-  labelRuns, labelClasses, labelVideos, selection, onSelect,
+  labelRuns, labelClasses, labelVideos, selection, onSelect, legEvents, legOpen, onLegEvent,
 }) {
   const [plotEl, setPlotEl] = useState(null);
   const [mainCanvas, setMainCanvas] = useState(null);
   const [overviewCanvas, setOverviewCanvas] = useState(null);
   const [labelsCanvas, setLabelsCanvas] = useState(null);
+  const [legsCanvas, setLegsCanvas] = useState(null);
+  const [legHover, setLegHover] = useState(null);      // x on the leg events strip
   const [labelHover, setLabelHover] = useState(null);  // x on the label strip
   const { width } = useElementSize(plotEl);
   const [hover, setHover] = useState(null);           // { x, row } (t follows the view)
@@ -160,6 +166,7 @@ export default function EthogramTrack({
   const mainCtx = useCanvas(mainCanvas, width, mainH);
   const overviewCtx = useCanvas(overviewCanvas, width, OVERVIEW_H);
   const labelsCtx = useCanvas(labelsCanvas, width, LABELS_H);
+  const legsCtx = useCanvas(legsCanvas, width, LEGS_H);
 
   const [t0, t1] = view;
   const pps = width ? width / (t1 - t0) : 1;           // pixels per second
@@ -328,6 +335,79 @@ export default function EthogramTrack({
     }
   }, [labelsCtx, data, width, t0, t1, pps, cursorT, labelRuns, labelClasses, labelVideos, selection, themeName]);
 
+  // ── leg events: one keypoint each (filtered-out ones faint), the open one outlined ──
+  useEffect(() => {
+    const id = requestAnimationFrame(() => drawLegs());
+    return () => cancelAnimationFrame(id);
+    function drawLegs() {
+      const ctx = legsCtx();
+      if (!ctx || !data) return;
+      const accent = cssVar('--accent', '#2563eb');
+      const text = cssVar('--text', '#0f172a');
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = cssVar('--surface-2', '#f8fafc');
+      ctx.fillRect(0, 0, width, LEGS_H);
+      ctx.fillStyle = cssVar('--border', '#e2e8f0');
+      ctx.fillRect(0, Math.round(LEGS_H / 2), width, 1);
+      const mid = LEGS_H / 2;
+      const order = [...(legEvents || [])].sort((a, b) => (b.dim - a.dim));    // the faint ones under the others
+      for (const k of order) {
+        if (k.t == null || k.end < t0 || k.t > t1) continue;
+        const xa = (k.t - t0) * pps;
+        const w = Math.max(3, (k.end - k.t) * pps);
+        const color = k.rejection === 1 ? LEG_COLORS.rejection : LEG_COLORS.other;
+        ctx.globalAlpha = k.dim ? 0.22 : 1;
+        if (k.scored) {
+          ctx.fillStyle = color;
+          ctx.fillRect(Math.round(xa), 7, w, LEGS_H - 14);
+        } else {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(Math.round(xa) + 0.75, 7.75, Math.max(1.5, w - 1.5), LEGS_H - 15.5);
+        }
+        const cx = xa + w / 2;
+        if (k.touch) {            // ▲ the focal fly's leg touches the partner
+          ctx.fillStyle = LEG_COLORS.touch;
+          ctx.beginPath(); ctx.moveTo(cx - 4, 6); ctx.lineTo(cx + 4, 6); ctx.lineTo(cx, 0); ctx.closePath(); ctx.fill();
+        }
+        if (k.partner) {          // ▼ the partner touches the focal fly
+          ctx.fillStyle = LEG_COLORS.partner;
+          ctx.beginPath(); ctx.moveTo(cx - 4, LEGS_H - 6); ctx.lineTo(cx + 4, LEGS_H - 6); ctx.lineTo(cx, LEGS_H); ctx.closePath(); ctx.fill();
+        }
+        if (k.reviewed) {
+          ctx.fillStyle = text;
+          ctx.beginPath(); ctx.arc(cx, mid, 2, 0, 2 * Math.PI); ctx.fill();
+        }
+        if (k.key === legOpen) {
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(Math.round(xa) - 3, 1, w + 6, LEGS_H - 2);
+        }
+      }
+      ctx.globalAlpha = 1;
+      if (cursorT != null) {
+        ctx.fillStyle = accent;
+        ctx.fillRect(Math.round((cursorT - t0) * pps) - 1, 0, 2, LEGS_H);
+      }
+    }
+  }, [legsCtx, data, width, t0, t1, pps, cursorT, legEvents, legOpen, themeName]);
+
+  // the leg event under x (px on the strip): inside it, else the nearest within LEG_HIT_PX; shown ones first
+  const legAt = useCallback((x) => {
+    if (!legEvents?.length) return null;
+    const [a, b] = viewRef.current;
+    const scale = width / (b - a);
+    let best = null, bestD = Infinity;
+    for (const k of legEvents) {
+      if (k.t == null) continue;
+      const xa = (k.t - a) * scale, xb = xa + Math.max(3, (k.end - k.t) * scale);
+      const d = (x >= xa && x <= xb ? 0 : Math.min(Math.abs(x - xa), Math.abs(x - xb))) + (k.dim ? 0.5 : 0);
+      if (d < bestD) { best = k; bestD = d; }
+    }
+    return bestD <= LEG_HIT_PX ? best : null;
+  }, [legEvents, width]);
+
   // ── overview: dominant behavior of each pixel over the whole recording ──
   const overviewImage = useMemo(() => {
     if (!data || !width) return null;
@@ -381,18 +461,24 @@ export default function EthogramTrack({
       ctx.strokeStyle = accent;
       ctx.lineWidth = 2;
       ctx.strokeRect(x0 + 1, 1, Math.max(2, x1 - x0 - 2), OVERVIEW_H - 2);
+      // leg events shown: short ticks at the bottom (rejections green)
+      for (const k of legEvents || []) {
+        if (k.t == null || k.dim) continue;
+        ctx.fillStyle = k.rejection === 1 ? LEG_COLORS.rejection : LEG_COLORS.other;
+        ctx.fillRect(Math.round(k.t * scale), OVERVIEW_H - 5, 1, 5);
+      }
       if (cursorT != null) {
         ctx.fillStyle = accent;
         ctx.fillRect(Math.round(cursorT * scale) - 1, 0, 2, OVERVIEW_H);
       }
     }
-  }, [overviewCtx, overviewImage, data, width, t0, t1, cursorT, themeName]);
+  }, [overviewCtx, overviewImage, data, width, t0, t1, cursorT, themeName, legEvents]);
 
   // ── wheel on the ethogram or the DEG labels strip: zoom around the pointer
   // (Shift / horizontal scroll: pan) ──
   useEffect(() => {
     if (!mainCanvas || !data) return undefined;
-    const canvases = [mainCanvas, labelsCanvas].filter(Boolean);
+    const canvases = [mainCanvas, labelsCanvas, legsCanvas].filter(Boolean);
     const onWheel = (e) => {
       e.preventDefault();
       const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
@@ -412,7 +498,7 @@ export default function EthogramTrack({
     };
     canvases.forEach((c) => c.addEventListener('wheel', onWheel, { passive: false }));
     return () => canvases.forEach((c) => c.removeEventListener('wheel', onWheel));
-  }, [mainCanvas, labelsCanvas, data, width, onView]);
+  }, [mainCanvas, labelsCanvas, legsCanvas, data, width, onView]);
 
   // ── main canvas: drag pans, click moves the cursor, double click zooms in ──
   const dragRef = useRef(null);
@@ -458,6 +544,15 @@ export default function EthogramTrack({
     if (drag?.select) selectTo(drag, localX(e));
     else if (drag) onPointerMove(e);
     setLabelHover(localX(e));
+  };
+  // leg events strip: a click opens the event under the pointer (else moves the cursor), drag pans
+  const onLegsUp = (e) => {
+    const drag = dragRef.current;
+    if (drag && !drag.moved && !drag.select) {
+      const k = legAt(localX(e));
+      if (k && onLegEvent) { dragRef.current = null; onLegEvent(k.event); return; }
+    }
+    onPointerUp(e);
   };
   const onDoubleClick = (e) => {
     const t = tOf(localX(e));
@@ -548,6 +643,27 @@ export default function EthogramTrack({
     );
   }
 
+  let legTooltip = null;
+  const legHit = legHover != null && !dragRef.current?.moved ? legAt(legHover) : null;
+  if (legHit) {
+    const e = legHit.event;
+    const p = e.prediction || {};
+    const yn = (v) => (v == null ? '—' : v === 1 ? 'yes' : 'no');
+    const pf = (v) => (v == null ? '—' : v.toFixed(2));
+    legTooltip = (
+      <div className="eth-tooltip" style={{ left: Math.min(legHover + 14, Math.max(0, width - 260)), top: LEGS_H + 4 }} data-leg-tooltip>
+        <div><b>leg event #{e.event ?? '—'}</b><span className="eth-dim"> · ZT {formatClock(e.start)} · {(e.end - e.start).toFixed(1)} s</span></div>
+        {e.scored ? (
+          <>
+            <div>rejection <b>{yn(p.rejection_call)}</b> <span className="eth-dim">p {pf(p.p_middle)}</span> · side {p.side_call || '—'}</div>
+            <div>leg touches <b>{yn(p.touch_call)}</b> <span className="eth-dim">p {pf(p.p_touch)}</span> · partner touches <b>{yn(p.partner_touch_call)}</b> <span className="eth-dim">p {pf(p.p_partner_touch)}</span></div>
+          </>
+        ) : <div className="eth-dim">not scored by the classifier</div>}
+        <div className="eth-dim">{e.review?.verdict ? `reviewed: ${e.review.verdict}` : 'not reviewed'} · click to play</div>
+      </div>
+    );
+  }
+
   const inView = shares(data, t0, t1);
 
   return (
@@ -584,6 +700,28 @@ export default function EthogramTrack({
         />
         {tooltip}
       </div>
+      {legEvents && (
+        <>
+          <div className="eth-label eth-overview-label" style={{ height: LEGS_H }}
+               title="Leg events of this fly: green = rejection, grey = not, hollow = not scored; ▲ the leg touches the partner, ▼ the partner touches the fly; dot = reviewed. Click one to play it">
+            Leg events
+          </div>
+          <div className="eth-plot">
+            <canvas
+              ref={setLegsCanvas}
+              data-leg-strip
+              style={{ width: '100%', height: LEGS_H, display: 'block', cursor: legHit ? 'pointer' : 'crosshair', touchAction: 'none' }}
+              role="img"
+              aria-label={`${legEvents.filter((k) => !k.dim).length} leg events`}
+              onPointerDown={onPointerDown}
+              onPointerMove={(e) => { if (dragRef.current) onPointerMove(e); setLegHover(localX(e)); }}
+              onPointerUp={onLegsUp}
+              onPointerLeave={() => setLegHover(null)}
+            />
+            {legTooltip}
+          </div>
+        </>
+      )}
       {labelRuns && (
         <>
           <div className="eth-label eth-overview-label" style={{ height: LABELS_H }} title="deepethogram labels of this fly">DEG labels</div>

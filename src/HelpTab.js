@@ -162,6 +162,9 @@ const SHORTCUTS = [
     [<><Key>1</Key> … <Key>6</Key>, <Key>0</Key></>, 'Label the selection (else the cursor\'s second) for DEG: 1 walk, 2 groom, 3 feed, 4 inactive + micromovement, 5 inactive, 6 inactive + PE, 0 background; Delete = None, removes its labels'],
     [<><Key>Ctrl</Key>+<Key>Z</Key></>, 'Ethograms: undo the last DEG label applied'],
     [<><Key>Ctrl</Key>+<Key>Y</Key>, <Key>Ctrl</Key>+<Key>Shift</Key>+<Key>Z</Key></>, 'Ethograms: redo the last DEG label undone'],
+    [<><Key>,</Key> / <Key>.</Key></>, 'Previous / next leg event (of the ones shown: filters), played in place of the movie'],
+    [<Key>a</Key>, 'Supercut on / off: the leg events one after the other, fast-forwarding between them'],
+    ['Click on the Leg events strip', 'Play that leg event'],
   ]],
 ];
 
@@ -631,6 +634,36 @@ export default function HelpTab() {
             <li>
               Movies are kept on the server for 3 days (<code>ETHOGRAM_MOVIE_MAX_AGE_H</code>), at most 5 GB in all,
               and listed as buttons next to <i>Make movie</i>; asking again for the same stretch and speed reuses one.
+            </li>
+          </ul>
+
+          <h3>Leg events (the leg-kick supercut)</h3>
+          <ul>
+            <li>
+              The <i>Leg events</i> strip under the ethogram marks every middle-leg event of the fly as a keypoint:{' '}
+              <b style={{ color: '#009E73' }}>green</b> when the classifier calls it a rejection, grey when not, hollow when
+              the classifier did not score it; <b style={{ color: '#E69F00' }}>▲</b> on top = the fly&apos;s leg touches the
+              partner, <b style={{ color: '#CC79A7' }}>▼</b> below = the partner touches the fly; a dot = reviewed in the Leg
+              movements tab. Hover one for its calls; small ticks on <i>Whole recording</i> show where they are.
+            </li>
+            <li>
+              The bar above the ethogram switches between them: ◀ ▶ (<Key>,</Key> / <Key>.</Key>) go to the previous / next
+              event from the open one, else from the cursor. <i>only rejections</i>, <i>only touches</i> (the leg touches
+              the partner / the partner touches the fly / either) and <i>classified events</i> or <i>all detector
+              events</i> choose which are shown (the others are faint on the strip); a click on a keypoint opens it.
+            </li>
+            <li>
+              The open event plays in place of the movie as in the Leg movements tab: looped over the event ± the seconds
+              chosen, at the speed chosen, the event shaded on the bar under the video (a chunk not in a partial movie is
+              encoded first: &quot;encoding this clip…&quot;). The ethogram&apos;s cursor follows it. Beside it: the middle leg
+              used (left / right / both), rejection, the leg touching the partner and the partner touching the fly, each
+              with its probability, threshold and call (— when there is none), the pose contact in the 2 s before, during
+              and the 2 s after the event (<code>contact_timing.csv</code>: yes from 2 frames; — while it is not computed),
+              and the owner&apos;s label when the event was reviewed. ✕ goes back to the movie.
+            </li>
+            <li>
+              <b>▶▶ Supercut</b> (<Key>a</Key>) plays the events shown one after the other, each once, and fast-forwards
+              between them (120×, at most 2.5 s): the cursor sweeps the ethogram to the next one.
             </li>
           </ul>
 

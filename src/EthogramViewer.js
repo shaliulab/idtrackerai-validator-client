@@ -10,6 +10,8 @@
 // Below the ethogram, the fly's deepethogram labels and the card writing them (DegLabels).
 // "Make movie" (EthogramMovie.js) makes a movie of the single-fly crop over the window or the selection on the server;
 // it then plays beside the ethogram in place of the HLS movie: video time v = movie time start + v × speed, both ways.
+// The fly's leg events (LegEvents.js) are keypoints on the ethogram; the switcher above it (◀ ▶, keys , and .; filters; Supercut)
+// opens one, which then plays in place of the movie, looped over the event as in the Leg movements tab, with its predictions.
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Hls from 'hls.js/light';
@@ -20,6 +22,7 @@ import { useStoredNumber, useIsNarrow } from './layout';
 import EthogramTrack, { prepareTrack, clampView, formatClock, MIN_VIEW_WIDTH } from './EthogramTrack';
 import DegLabels from './DegLabels';
 import { MovieBar, MoviePanel } from './EthogramMovie';
+import { LegEventBar, LegEventPanel, useLegEvents } from './LegEvents';
 
 const API = '/api/ethogram';
 
@@ -91,6 +94,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   const madeRef = useRef(null);                            // its <video>
   const madeMovieRef = useRef(null);
   madeMovieRef.current = madeMovie;
+  const legPlayerRef = useRef(null);                       // the open leg event's <video> (LegEventPanel)
   const trackCache = useRef(new Map());               // fly -> prepared track
   const viewRef = useRef(view);
   const cursorTRef = useRef(null);
@@ -133,6 +137,8 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   }, [flies, fly]);
 
   const hasMovie = Boolean(properties?.has_movie);
+  const legs = useLegEvents({ fly, active, zt0: track?.zt0 ?? null });
+  const legOpen = Boolean(legs.open);
 
   const flyIndex = flies.findIndex((f) => f.fly === fly);
   const step = useCallback((delta) => {
@@ -293,13 +299,28 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
       video.load();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fly, active, hasMovie, Boolean(madeMovie)]);
+  }, [fly, active, hasMovie, Boolean(madeMovie), legOpen]);
+
+  // ── Leg events: opening one centres the ethogram on it and plays it in place of the movie ──
+  const openLegEvent = useCallback((e) => {
+    if (!e) return;
+    legs.setOpenKey(e.key);
+    setMadeMovie(null);
+    if (e.t != null) seek(e.t, { center: !(e.t >= viewRef.current[0] && e.t <= viewRef.current[1]) });
+  }, [legs.setOpenKey, seek]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const legCursor = useCallback((zt) => {
+    const zt0 = track?.zt0;
+    if (zt0 != null) seek(zt - zt0, { fromVideo: true });
+  }, [track, seek]);
+  const closeLegEvent = useCallback(() => { legs.setAutoplay(false); legs.setOpenKey(null); },
+    [legs.setAutoplay, legs.setOpenKey]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Made movie: one per fly, closed when the fly changes; it starts at the cursor when that is inside it ──
   useEffect(() => { setMadeMovie(null); }, [fly]);
   const openMadeMovie = useCallback((movie) => {
     setMadeMovie(movie);
     if (!movie) return;
+    closeLegEvent();
     const t = cursorTRef.current;
     const inside = t != null && t >= movie.start && t <= movie.end;
     // after the <video> is there: seek() places it
@@ -346,7 +367,8 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
     };
     video.addEventListener('timeupdate', onTime);
     return () => video.removeEventListener('timeupdate', onTime);
-  }, [seek, hasMovie]);
+  // the <video> is mounted again after a made movie or a leg event closed
+  }, [seek, hasMovie, Boolean(madeMovie), legOpen]);
 
   // Pause the movie when leaving the tab.
   useEffect(() => {
@@ -367,7 +389,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
       }
       if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomBy(0.5); return; }
       if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomBy(2); return; }
-      const player = madeRef.current || (hasMovie ? videoRef.current : null);
+      const player = legPlayerRef.current || madeRef.current || (hasMovie ? videoRef.current : null);
       if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'VIDEO' && player) {
         e.preventDefault();
         const video = player;
@@ -686,11 +708,18 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
       {error && <div style={{ color: '#d62728', padding: '4px 0' }}>{error}</div>}
       {actionError && <div style={{ color: '#d62728', padding: '4px 0' }}>{actionError}</div>}
 
-      {hasMovie && !madeMovie && (
+      {legOpen && (
+        <LegEventPanel legs={legs} active={active} framerate={properties?.framerate} onCursor={legCursor}
+                       onClose={closeLegEvent} playerRef={legPlayerRef} />
+      )}
+
+      {hasMovie && !madeMovie && !legOpen && (
         <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 0' }}>
           <video ref={videoRef} controls muted style={{ maxWidth: '100%', maxHeight: '45vh' }} />
         </div>
       )}
+
+      {track && <LegEventBar legs={legs} cursorT={cursorT} onOpen={openLegEvent} active={active} />}
 
       {track && (
         <MovieBar
@@ -772,11 +801,15 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
               labelVideos={degLabels?.videos}
               selection={selection}
               onSelect={setSelection}
+              legEvents={legs.keypoints}
+              legOpen={legs.openKey}
+              onLegEvent={openLegEvent}
             />
             <div className="eth-keys">
               Wheel: zoom · Shift+wheel or drag: pan · click: move the cursor · double click: zoom in ·
               drag on <i>Whole recording</i>: move the window · ◀ ▶ per behavior: previous / next bout ·
-              <b> ←/→</b> cursor · <b>+/−</b> zoom · <b>Space</b> play/pause · <b>↑/↓</b> fly
+              <b> ←/→</b> cursor · <b>+/−</b> zoom · <b>Space</b> play/pause · <b>↑/↓</b> fly ·
+              <b> , / .</b> previous / next leg event · <b>a</b> supercut
             </div>
           </div>
         </div>

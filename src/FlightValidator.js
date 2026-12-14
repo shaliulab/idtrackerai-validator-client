@@ -13,7 +13,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import Hls from 'hls.js/light';
 import api, { apiUrl } from './api';
 import { useFillHeight, useElementSize } from './layout';
-import { clipKey, clipMessage, isNoVideo, stepPlace, upcomingOf, useClipStatus } from './clipVideo';
+import { ClipBar, clipKey, clipMessage, isNoVideo, stepPlace, upcomingOf, useClipStatus } from './clipVideo';
 
 const API = '/api/flight';
 const GAP = 12;
@@ -108,37 +108,6 @@ function sortOrder(events, sort) {
     if (a == null || b == null) return (a == null) - (b == null) || i - j;
     return sort.dir * cmp(a, b) || i - j;
   });
-}
-
-// ── The clip bar under the movie: the loop, the candidate shaded, the playhead; click / drag to seek ──
-function ClipBar({ win, playT, onSeek, fps }) {
-  const [el, setEl] = useState(null);
-  const { width } = useElementSize(el);
-  if (!win) return <div ref={setEl} className="fl-clipbar" />;
-  const W = Math.max(100, width), H = 26;
-  const t0 = win.start - (win.m0 - win.from), t1 = win.start + (win.to - win.m0);
-  const x = (t) => ((t - t0) / (t1 - t0 || 1)) * W;
-  const seek = (ev) => {
-    if (ev.type === 'pointermove' && !ev.buttons) return;
-    const r = ev.currentTarget.getBoundingClientRect();
-    onSeek(t0 + ((ev.clientX - r.left) / r.width) * (t1 - t0));
-  };
-  const frame = playT == null ? null : Math.round((playT - win.start) * fps);
-  return (
-    <div ref={setEl} className="fl-clipbar" data-flight-clipbar>
-      <svg width={W} height={H} onPointerDown={seek} onPointerMove={seek} style={{ display: 'block', cursor: 'pointer', touchAction: 'none' }}>
-        <rect x={0} y={6} width={W} height={H - 12} fill="var(--btn-bg)" stroke="var(--border)" />
-        <rect x={x(win.start)} y={2} width={Math.max(3, x(win.end) - x(win.start))} height={H - 4}
-              fill="var(--accent-soft)" stroke="var(--accent)" data-flight-shade />
-        {playT != null && playT >= t0 && playT <= t1 && (
-          <line x1={x(playT)} x2={x(playT)} y1={0} y2={H} stroke="var(--text)" strokeWidth={2} />
-        )}
-      </svg>
-      <span className="fl-clip-readout" data-flight-frame={frame ?? ''}>
-        {playT == null ? '' : `${playT - win.start >= 0 ? '+' : ''}${(playT - win.start).toFixed(3)} s · frame ${frame >= 0 ? '+' : ''}${frame}`}
-      </span>
-    </div>
-  );
 }
 
 // ── The traces: speed, wing separation / lateral extent, wing scores; candidate shaded, playhead, click to seek ──

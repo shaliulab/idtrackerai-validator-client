@@ -1,0 +1,45 @@
+/* LegEvents.js: the fly's leg events in the Ethograms tab (switcher bar, clip + predictions panel) */
+.lk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 0 8px; font-size: 13px; }
+.lk-bar.lk-note { color: var(--subtext); }
+.lk-title { font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+.lk-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lk-group label { display: inline-flex; align-items: center; gap: 4px; }
+.lk-group button.active { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.lk-pos { min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
+.lk-legend { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; color: var(--subtext); font-size: 12px; }
+.lk-legend span { display: inline-flex; align-items: center; gap: 3px; }
+.lk-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.lk-dim { color: var(--subtext); }
+
+.lk-panel { margin-bottom: 10px; }
+.lk-panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; text-transform: none; letter-spacing: 0; }
+.lk-panel-head label { display: inline-flex; align-items: center; gap: 4px; font-weight: 400; }
+.lk-panel-body { display: flex; gap: 14px; align-items: flex-start; }
+.lk-clip { flex: 0 0 auto; width: 460px; max-width: 55%; display: flex; flex-direction: column; gap: 4px; }
+.lk-video-wrap { position: relative; background: #000; height: min(36vh, 400px); min-height: 220px; }
+.lk-video-wrap video { width: 100%; height: 100%; display: block; object-fit: contain; }
+.lk-ff { position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 4px; background: rgba(0, 0, 0, .65); color: #ffc04d;
+  font-weight: 700; font-variant-numeric: tabular-nums; }
+.lk-facts { flex: 1 1 45%; min-width: 0; font-size: 13px; }
+.lk-facts-head { padding-bottom: 6px; font-variant-numeric: tabular-nums; }
+.lk-facts table { border-collapse: collapse; width: 100%; }
+.lk-facts th { text-align: left; font-weight: 500; color: var(--subtext); padding: 5px 10px 5px 0; white-space: nowrap; vertical-align: top; }
+.lk-facts td { padding: 5px 10px 5px 0; vertical-align: top; border-top: 1px solid var(--border); }
+.lk-facts th { border-top: 1px solid var(--border); }
+.lk-call b { display: inline-block; min-width: 2.2em; }
+.lk-call.yes b { color: #009E73; }
+.lk-contact { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; }
+.lk-contact span { white-space: nowrap; color: var(--subtext); }
+.lk-contact span.yes { color: var(--text); }
+.lk-contact span.yes b { color: #E69F00; }
+
+@media (max-width: 760px) {
+  .lk-panel-body { flex-direction: column; }
+  .lk-clip, .lk-facts { flex-basis: auto; width: 100%; max-width: 100%; }
+  .lk-video-wrap { height: auto; min-height: 0; aspect-ratio: 1 / 1; }
+  .lk-facts th { white-space: normal; }
+  .lk-legend { width: 100%; }
+}
+
+/* the leg event tooltip of EthogramTrack's strip */
+.eth-tooltip[data-leg-tooltip] { min-width: 300px; }

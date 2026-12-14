@@ -19,10 +19,9 @@
 // Colours: Okabe-Ito, and every leg also has its own line type (left middle solid, right middle dashed, front dotted, hind dash-dot).
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import Hls from 'hls.js/light';
 import api, { apiUrl } from './api';
 import { useFillHeight, useElementSize } from './layout';
-import { clipKey, clipMessage, isNoVideo, stepPlace, upcomingOf, useClipStatus } from './clipVideo';
+import { clipKey, clipMessage, isNoVideo, stepPlace, upcomingOf, useClipStatus, useEventLoop } from './clipVideo';
 
 const API = '/api/legs';
 const GAP = 12;
@@ -343,10 +342,6 @@ export default function LegValidator({ active }) {
   useEffect(() => store('fh-legs-pad', pad), [pad]);
   useEffect(() => store('fh-legs-loop', loop), [loop]);
   useEffect(() => store('fh-legs-lead', lead), [lead]);
-  const leadRef = useRef(lead);
-  leadRef.current = lead;
-  const speedRef = useRef(speed);
-  speedRef.current = speed;
   useEffect(() => store('fh-legs-advance', advance), [advance]);
   useEffect(() => store('fh-legs-blind', blind), [blind]);
   useEffect(() => store('fh-legs-others', showOthers), [showOthers]);
@@ -355,18 +350,11 @@ export default function LegValidator({ active }) {
   const [idx, setIdx] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [mediaError, setMediaError] = useState(null);
   const [trace, setTrace] = useState(null);
-  const [playT, setPlayT] = useState(null);
   const [notesDraft, setNotesDraft] = useState('');
   const [aspect, setAspect] = useState(16 / 9);     // of the movie (width / height), once loaded
   const [predInfo, setPredInfo] = useState(null);   // /api/legs/predictions
 
-  const videoRef = useRef(null);
-  const hlsRef = useRef(null);
-  const hlsFlyRef = useRef(null);
-  const hlsVersionRef = useRef(null);
-  const windowRef = useRef(null);          // {fly, m0, start, from, to} movie seconds of the loop
   const tableRef = useRef(null);
 
   const event = events[idx] || null;
@@ -476,61 +464,11 @@ export default function LegValidator({ active }) {
 
   useEffect(() => { setNotesDraft(event?.notes || ''); }, [event?.fly, event?.start]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── movie: the fly's HLS stream, seeked to the event ──
-  // where the loop starts (the event itself when the seconds before it are skipped) and the rate at movie time t
-  const loopStart = useCallback((w) => (leadRef.current === 'skip' ? w.m0 : w.from), []);
-  const rateAt = useCallback((w, t) => (leadRef.current === 'fast' && t < w.m0 ? Math.max(LEAD_RATE, speedRef.current) : speedRef.current), []);
-  const startLoop = useCallback(() => {
-    const video = videoRef.current, w = windowRef.current;
-    if (!video || !w) return;
-    video.currentTime = Math.max(0, loopStart(w));
-    video.playbackRate = rateAt(w, video.currentTime);
-    video.play().catch(() => { /* autoplay refused: the user presses play */ });
-  }, [loopStart, rateAt]);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    setMediaError(null);
-    if (!active || !event || !video) return undefined;
-    if (!clipReady) {   // encoding, or no video: clipNote says which
-      windowRef.current = null;
-      video.pause();
-      return undefined;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        const { data } = await api.get(`/api/ethogram/${event.fly}/locate`, { params: { zt: event.start } });
-        if (cancelled) return;
-        const m0 = unwrap(data).movie_time;
-        if (m0 == null) { setMediaError('cannot place the event in the movie'); return; }
-        windowRef.current = { fly: event.fly, m0, start: event.start, from: m0 - pad, to: m0 + (event.end - event.start) + pad };
-        // the same movie as loaded (a chunk encoded since changes its version: load it again)
-        const version = clipRef.current[clipKey(event)]?.version ?? null;
-        if (hlsFlyRef.current === event.fly && hlsVersionRef.current === version && (hlsRef.current || video.src)) { startLoop(); return; }
-        if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
-        const src = apiUrl(`/api/ethogram/${event.fly}/movie/movie.m3u8${version ? `?v=${version}` : ''}`);
-        hlsFlyRef.current = event.fly;
-        hlsVersionRef.current = version;
-        if (Hls.isSupported()) {
-          const hls = new Hls({ startPosition: Math.max(0, leadRef.current === 'skip' ? m0 : m0 - pad) });
-          hlsRef.current = hls;
-          hls.loadSource(src);
-          hls.attachMedia(video);
-          hls.on(Hls.Events.MANIFEST_PARSED, () => startLoop());
-          hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) setMediaError(`movie: ${d.details}`); });
-        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.src = src;
-          video.addEventListener('loadedmetadata', startLoop, { once: true });
-        }
-      } catch (e) {
-        if (!cancelled) setMediaError(e.response?.data?.error || e.message);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [active, event?.fly, event?.start, pad, clipReady]);   // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => () => { if (hlsRef.current) hlsRef.current.destroy(); }, []);
+  // ── movie: the fly's HLS stream, looped over the event (clipVideo.useEventLoop, shared with the Ethograms tab) ──
+  const { videoRef, playT, mediaError, startLoop, seekTo: seekTrace } = useEventLoop({
+    active, event, pad, speed, loop, lead, leadRate: LEAD_RATE, ready: clipReady,
+    version: event ? clipStatuses[clipKey(event)]?.version ?? null : null,
+  });
 
   // an event found to have no video is stepped over, in the direction it was reached from (not when chosen in the table)
   useEffect(() => {
@@ -539,39 +477,6 @@ export default function LegValidator({ active }) {
     const q = stepPlace(order, events, clipStatuses, pos + dir, dir, unreviewed ? (e) => !e.verdict : null);
     if (q != null) setIdx(order[q]);
   }, [clip?.state, event?.fly, event?.start]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const video = videoRef.current, w = windowRef.current;
-    if (video) video.playbackRate = w ? rateAt(w, video.currentTime) : speed;
-  }, [speed, lead, rateAt]);
-  useEffect(() => { if (!active) videoRef.current?.pause(); }, [active]);
-
-  // playhead and loop, every animation frame while the tab is shown
-  useEffect(() => {
-    if (!active) return undefined;
-    let raf;
-    const tick = () => {
-      const video = videoRef.current, w = windowRef.current;
-      if (video && w && w.fly === event?.fly) {
-        const t = video.currentTime;
-        if (!video.paused && t > w.to) {
-          if (loop) video.currentTime = Math.max(0, loopStart(w)); else video.pause();
-        }
-        // fast through the seconds before the event, then the chosen speed
-        const rate = rateAt(w, video.currentTime);
-        if (video.playbackRate !== rate) video.playbackRate = rate;
-        setPlayT(w.start + (t - w.m0));
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [active, loop, event?.fly, loopStart, rateAt]);
-
-  const seekTrace = useCallback((t) => {
-    const video = videoRef.current, w = windowRef.current;
-    if (video && w) video.currentTime = Math.max(0, w.m0 + (t - w.start));
-  }, []);
-
   // ── saving ──
   const save = useCallback(async (e, changes) => {
     const next = { ...e, ...changes };
