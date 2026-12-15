@@ -11,7 +11,9 @@
 // "Make movie" (EthogramMovie.js) makes a movie of the single-fly crop over the window or the selection on the server;
 // it then plays beside the ethogram in place of the HLS movie: video time v = movie time start + v × speed, both ways.
 // The fly's leg events (LegEvents.js) are keypoints on the ethogram; the switcher above it (◀ ▶, keys , and .; filters; Supercut)
-// opens one, which then plays in place of the movie, looped over the event as in the Leg movements tab, with its predictions.
+// jumps the ethogram and the movie to one; with "Event card" on it then plays in place of the movie, looped over the event as in the
+// Leg movements tab, with its predictions. Above the video, three lights give the calls of the event at the cursor (LegIndicators);
+// under the strip, the calls' confidence; under that, the fly's PE bursts and bouts (/api/pe/bouts, the PE tab's data; "PE").
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Hls from 'hls.js/light';
@@ -22,7 +24,7 @@ import { useStoredNumber, useIsNarrow } from './layout';
 import EthogramTrack, { prepareTrack, clampView, formatClock, MIN_VIEW_WIDTH } from './EthogramTrack';
 import DegLabels from './DegLabels';
 import { MovieBar, MoviePanel } from './EthogramMovie';
-import { LegEventBar, LegEventPanel, useLegEvents } from './LegEvents';
+import { LegEventBar, LegEventPanel, LegIndicators, useLegEvents } from './LegEvents';
 
 const API = '/api/ethogram';
 
@@ -76,6 +78,8 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   const [view, setViewState] = useState([0, storedWidth]);
   const [follow, setFollow] = useState(() => readFlag('fh-ethogram-follow', true));
   const [shade, setShade] = useState(() => readFlag('fh-ethogram-shade', false));
+  const [showPe, setShowPe] = useState(() => readFlag('fh-ethogram-pe', true));
+  const [peBouts, setPeBouts] = useState(null);           // /api/pe/bouts of the fly (null: none / not loaded)
   const [minBout, setMinBout] = useState(1);
   const [gotoMode, setGotoMode] = useState('frame_number');   // 'frame_number' | 'zt'
   const [gotoValue, setGotoValue] = useState('');
@@ -117,6 +121,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
 
   useEffect(() => writeFlag('fh-ethogram-follow', follow), [follow]);
   useEffect(() => writeFlag('fh-ethogram-shade', shade), [shade]);
+  useEffect(() => writeFlag('fh-ethogram-pe', showPe), [showPe]);
 
   // Keep the selection within the current group of flies. A new experiment has
   // its own time axis: start it at the beginning, not at the old cursor.
@@ -138,7 +143,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
 
   const hasMovie = Boolean(properties?.has_movie);
   const legs = useLegEvents({ fly, active, zt0: track?.zt0 ?? null });
-  const legOpen = Boolean(legs.open);
+  const legOpen = legs.panel;                              // the event card is up (in place of the movie)
 
   const flyIndex = flies.findIndex((f) => f.fly === fly);
   const step = useCallback((delta) => {
@@ -305,15 +310,16 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   const openLegEvent = useCallback((e) => {
     if (!e) return;
     legs.setOpenKey(e.key);
-    setMadeMovie(null);
+    if (legs.card || legs.autoplay) setMadeMovie(null);   // card closed: the movie shown (HLS or made) goes to the event
     if (e.t != null) seek(e.t, { center: !(e.t >= viewRef.current[0] && e.t <= viewRef.current[1]) });
-  }, [legs.setOpenKey, seek]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [legs.setOpenKey, legs.card, legs.autoplay, seek]);   // eslint-disable-line react-hooks/exhaustive-deps
   const legCursor = useCallback((zt) => {
     const zt0 = track?.zt0;
     if (zt0 != null) seek(zt - zt0, { fromVideo: true });
   }, [track, seek]);
-  const closeLegEvent = useCallback(() => { legs.setAutoplay(false); legs.setOpenKey(null); },
-    [legs.setAutoplay, legs.setOpenKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // ✕ on the card: the card goes away (off until "Event card" is pressed again), back to the fly's movie
+  const closeLegEvent = useCallback(() => { legs.setAutoplay(false); legs.setOpenKey(null); legs.setCard(false); },
+    [legs.setAutoplay, legs.setOpenKey, legs.setCard]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Made movie: one per fly, closed when the fly changes; it starts at the cursor when that is inside it ──
   useEffect(() => { setMadeMovie(null); }, [fly]);
@@ -365,8 +371,21 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
       if (cursorTRef.current != null && Math.abs(video.currentTime - cursorTRef.current) < 0.05) return;
       seek(video.currentTime, { fromVideo: true });
     };
+    // timeupdate comes ~4 times a second: while playing follow at ~15 Hz (the leg event lights flash for short events)
+    let raf = null;
+    let last = 0;
+    const tick = (now) => {
+      if (now - last > 66) { last = now; onTime(); }
+      raf = video.paused ? null : requestAnimationFrame(tick);
+    };
+    const onPlay = () => { if (raf == null) raf = requestAnimationFrame(tick); };
     video.addEventListener('timeupdate', onTime);
-    return () => video.removeEventListener('timeupdate', onTime);
+    video.addEventListener('play', onPlay);
+    return () => {
+      if (raf != null) cancelAnimationFrame(raf);
+      video.removeEventListener('timeupdate', onTime);
+      video.removeEventListener('play', onPlay);
+    };
   // the <video> is mounted again after a made movie or a leg event closed
   }, [seek, hasMovie, Boolean(madeMovie), legOpen]);
 
@@ -415,6 +434,33 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   const cursorFrame = frameOf(cursorT);
 
   useEffect(() => { setNotice(null); setActionError(null); setSelection(null); }, [fly]);
+
+  // ── PE bursts and bouts of the fly (the PE tab's /api/pe/bouts), on the movie's time axis ──
+  useEffect(() => {
+    setPeBouts(null);
+    if (!active || !fly) return undefined;
+    let cancelled = false;
+    api.get('/api/pe/bouts', { params: { fly } })
+      .then(({ data }) => { if (!cancelled) setPeBouts(Array.isArray(data) ? data : null); })
+      .catch(() => { /* no PE data for this fly (404) or an older server */ });
+    return () => { cancelled = true; };
+  }, [fly, active]);
+  const pe = React.useMemo(() => {
+    if (!showPe || !peBouts?.length || !properties || properties.first_chunk == null || !properties.framerate) return null;
+    const f0 = properties.first_chunk * properties.chunksize;
+    const tOf = (fn) => (fn - f0) / properties.framerate;
+    const bursts = new Map();
+    const bouts = [];
+    for (const b of peBouts) {
+      const t0 = tOf(b.start_fn), t1 = tOf(b.end_fn + 1);
+      const isPe = b.label === 'pe' || b.label === 'pe_near_food';
+      let g = bursts.get(b.burst_id);
+      if (!g) { g = { id: b.burst_id, t0, t1, n: 0, nPe: 0, pe: false }; bursts.set(b.burst_id, g); }
+      g.t0 = Math.min(g.t0, t0); g.t1 = Math.max(g.t1, t1); g.n += 1;
+      if (isPe) { g.nPe += 1; g.pe = true; bouts.push({ t0, t1, label: b.label, score: b.pe_score ?? null, verdict: b.verdict }); }
+    }
+    return { bursts: [...bursts.values()].sort((a, b) => a.t0 - b.t0), bouts };
+  }, [showPe, peBouts, properties]);
 
   // ── DEG labels of the fly ──
   useEffect(() => {
@@ -708,6 +754,10 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
       {error && <div style={{ color: '#d62728', padding: '4px 0' }}>{error}</div>}
       {actionError && <div style={{ color: '#d62728', padding: '4px 0' }}>{actionError}</div>}
 
+      {track && legs.show && legs.all.length > 0 && (
+        <LegIndicators event={legs.eventAt(cursorT != null && legs.zt0 != null ? cursorT + legs.zt0 : null)} />
+      )}
+
       {legOpen && (
         <LegEventPanel legs={legs} active={active} framerate={properties?.framerate} onCursor={legCursor}
                        onClose={closeLegEvent} playerRef={legPlayerRef} />
@@ -775,6 +825,12 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
                 shade by score
               </label>
             )}
+            {peBouts?.length > 0 && (
+              <label className="field check" title="Under the ethogram: the fly's PE bursts and PE bouts (the PE tab's data)">
+                <input type="checkbox" checked={showPe} onChange={(e) => setShowPe(e.target.checked)} data-ethogram-pe-toggle />
+                PE
+              </label>
+            )}
             <label className="field" title="◀ ▶ next to each behavior skip bouts shorter than this">
               ◀ ▶ skip bouts under
               <input
@@ -802,8 +858,10 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
               selection={selection}
               onSelect={setSelection}
               legEvents={legs.keypoints}
-              legOpen={legs.openKey}
+              legOpen={legOpen ? legs.openKey : (legs.eventAt(cursorT != null && legs.zt0 != null ? cursorT + legs.zt0 : null)?.key ?? null)}
               onLegEvent={openLegEvent}
+              legConf={legs.confLanes}
+              pe={pe}
             />
             <div className="eth-keys">
               Wheel: zoom · Shift+wheel or drag: pan · click: move the cursor · double click: zoom in ·

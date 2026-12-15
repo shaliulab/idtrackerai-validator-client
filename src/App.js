@@ -41,6 +41,7 @@ const VIEWER_STACK_QUERY = '(max-width: 1100px) and (orientation: portrait)';
 const EthogramViewer = lazy(() => import('./EthogramViewer'));
 const LegValidator = lazy(() => import('./LegValidator'));
 const FlightValidator = lazy(() => import('./FlightValidator'));
+const LegEventsTab = lazy(() => import('./LegEventsTab'));
 const ReviewTab = lazy(() => import('./ReviewTab'));
 const DataCollectorTab = lazy(() => import('./DataCollectorTab'));
 
@@ -778,7 +779,8 @@ function App() {
 
   // Monitor tab: load the fly's experiment (unless loaded) and show the fly in the Ethograms or Pose tab,
   // at the frame the viewer starts at (or the displayed one when the experiment is already loaded)
-  const openFly = useCallback(async (experiment, fly, tab) => {
+  // atFrame (optional): the frame to open the fly at (the Leg events tab's events), else the viewer's / the first one loaded
+  const openFly = useCallback(async (experiment, fly, tab, atFrame = null) => {
     const flat = (name) => (name || '').replace(/\//g, '_').replace(/_arenas_(\d+)$/, '_arena$1');
     let frame = frameNumber;
     if (flat(currentExperiment) !== flat(experiment)) {
@@ -793,6 +795,7 @@ function App() {
         return;
       }
     }
+    if (atFrame != null) frame = atFrame;
     setIsPlaying(false);
     if (tab === 'pose') {
       setPoseRequest({ fly, frameNumber: frame, nonce: Date.now() });
@@ -812,6 +815,8 @@ function App() {
   const [reviewRequest, setReviewRequest] = useState(null);   // { set, item, nonce }
   const [reviewSeen, setReviewSeen] = useState(false);
   useEffect(() => { if (activeTab === 'review') setReviewSeen(true); }, [activeTab]);
+  const [legEventsSeen, setLegEventsSeen] = useState(false);
+  useEffect(() => { if (activeTab === 'leg_events') setLegEventsSeen(true); }, [activeTab]);
   const linkHandled = useRef(false);
   useEffect(() => {
     if (linkHandled.current) return;
@@ -824,7 +829,7 @@ function App() {
       return;
     }
     // ?tab=flight / ?tab=leg_movements: tabs with their own queue (no experiment is loaded)
-    if (['flight', 'leg_movements'].includes(params.get('tab'))) {
+    if (['flight', 'leg_movements', 'leg_events'].includes(params.get('tab'))) {
       const tab = params.get('tab');
       window.history.replaceState(null, '', window.location.pathname + window.location.hash);
       setActiveTab(tab);
@@ -981,6 +986,7 @@ function App() {
         <Tab id="proboscis_extension" activeTab={activeTab} setActiveTab={setActiveTab} shortcut="Ctrl+2" disabled={noDatabase || bundleOnly || missingTab('pe_validation')}>Proboscis extension (PE)</Tab>
         <Tab id="leg_movements" activeTab={activeTab} setActiveTab={setActiveTab} disabled={missingTab('leg_validation')}>Leg movements</Tab>
         <Tab id="flight" activeTab={activeTab} setActiveTab={setActiveTab} disabled={missingTab('flight_validation')}>Flight</Tab>
+        <Tab id="leg_events" activeTab={activeTab} setActiveTab={setActiveTab} disabled={missingTab('leg_validation')}>Leg events</Tab>
         <Tab id="ethogram" activeTab={activeTab} setActiveTab={setActiveTab} shortcut="Ctrl+3" disabled={noDatabase || bundleOnly || missingTab('ethogram')}>Ethograms</Tab>
         <Tab id="ethoscope" activeTab={activeTab} setActiveTab={setActiveTab} disabled={!ethoscopeAvailable}>Ethoscope</Tab>
         <Tab id="qc" activeTab={activeTab} setActiveTab={setActiveTab} shortcut="Ctrl+4" disabled={noDatabase || bundleOnly}>QC</Tab>
@@ -1178,6 +1184,15 @@ function App() {
           <LegValidator active={activeTab === 'leg_movements'} />
         </Suspense>
       </div>
+
+      {/* Leg events: the leg-kick events of any fly with their calls and clips (LegEvents.js' parts; mounted when first shown) */}
+      {(activeTab === 'leg_events' || legEventsSeen) && (
+        <div className="tab-panel" style={{ display: activeTab === 'leg_events' ? 'block' : 'none' }}>
+          <Suspense fallback={<div style={{ padding: 12 }}>Loading…</div>}>
+            <LegEventsTab active={activeTab === 'leg_events'} experiment={currentExperiment} onOpenFly={openFly} />
+          </Suspense>
+        </div>
+      )}
 
       {/* Flight: flight / jump candidates of any fly (its own queue, not the loaded experiment) */}
       <div className="tab-panel" style={{ display: activeTab === 'flight' ? 'block' : 'none' }}>

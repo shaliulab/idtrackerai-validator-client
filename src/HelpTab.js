@@ -16,6 +16,7 @@ const SECTIONS = [
   { id: 'help-viewer', title: 'Group viewer' },
   { id: 'help-pe', title: 'Proboscis extension (PE)' },
   { id: 'help-legs', title: 'Leg movements' },
+  { id: 'help-leg-events', title: 'Leg events' },
   { id: 'help-flight', title: 'Flight' },
   { id: 'help-ethogram', title: 'Ethograms' },
   { id: 'help-ethoscope', title: 'Ethoscope' },
@@ -164,7 +165,7 @@ const SHORTCUTS = [
     [<><Key>1</Key> … <Key>6</Key>, <Key>0</Key></>, 'Label the selection (else the cursor\'s second) for DEG: 1 walk, 2 groom, 3 feed, 4 inactive + micromovement, 5 inactive, 6 inactive + PE, 0 background; Delete = None, removes its labels'],
     [<><Key>Ctrl</Key>+<Key>Z</Key></>, 'Ethograms: undo the last DEG label applied'],
     [<><Key>Ctrl</Key>+<Key>Y</Key>, <Key>Ctrl</Key>+<Key>Shift</Key>+<Key>Z</Key></>, 'Ethograms: redo the last DEG label undone'],
-    [<><Key>,</Key> / <Key>.</Key></>, 'Previous / next leg event (of the ones shown: filters), played in place of the movie'],
+    [<><Key>,</Key> / <Key>.</Key></>, 'Previous / next leg event (of the ones shown: filters): the cursor and the movie go there; with Event card on it plays in place of the movie. Also in the Leg events tab'],
     [<Key>a</Key>, 'Supercut on / off: the leg events one after the other, fast-forwarding between them'],
     ['Click on the Leg events strip', 'Play that leg event'],
   ]],
@@ -545,6 +546,22 @@ export default function HelpTab() {
           </ul>
         </Section>
 
+        <Section id="help-leg-events" title="Leg events">
+          <ul>
+            <li>
+              The leg-kick events of one fly, one by one, as the PE tab does for PE bursts: <i>Fly</i> lists every fly with
+              leg events (any experiment; the loaded experiment&apos;s first). The bar is the Ethograms tab&apos;s (◀ ▶,{' '}
+              <Key>,</Key> / <Key>.</Key>, Supercut <Key>a</Key>, classified / all events, only rejections, only
+              touches); a click on a row of the table opens an event.
+            </li>
+            <li>
+              The open event plays in its card (clip looped ± the seconds chosen, its calls with p and threshold, pose
+              contact, the owner&apos;s label); the three lights above it are lit while the clip is inside the event.{' '}
+              <i>Open in Ethograms ↗</i> opens the fly in the Ethograms tab at the event (loading its experiment).
+            </li>
+          </ul>
+        </Section>
+
         <Section id="help-flight" title="Flight">
           <p>
             Labelling of <b>flight / jump candidates</b>, the training data of a flight detector. The candidate finder of the
@@ -649,19 +666,37 @@ export default function HelpTab() {
               movements tab. Hover one for its calls; small ticks on <i>Whole recording</i> show where they are.
             </li>
             <li>
-              The bar above the ethogram switches between them: ◀ ▶ (<Key>,</Key> / <Key>.</Key>) go to the previous / next
-              event from the open one, else from the cursor. <i>only rejections</i>, <i>only touches</i> (the leg touches
+              The bar above the ethogram switches between them: ◀ ▶ (<Key>,</Key> / <Key>.</Key>) move the cursor and the
+              fly&apos;s movie to the previous / next event from the cursor (from the open one while its card is up). <i>only rejections</i>, <i>only touches</i> (the leg touches
               the partner / the partner touches the fly / either) and <i>classified events</i> or <i>all detector
               events</i> choose which are shown (the others are faint on the strip); a click on a keypoint opens it.
             </li>
             <li>
-              The open event plays in place of the movie as in the Leg movements tab: looped over the event ± the seconds
+              Above the video three lights give the calls of the event at the cursor: <b>Rejection</b>,{' '}
+              <b>Focal touches partner</b>, <b>Partner touches focal</b>; lit (in the colour of the strip) = yes, dim = no,
+              dashed = no call. They follow the cursor while you scrub or play: off between events (&quot;no leg event at
+              this frame&quot;).
+            </li>
+            <li>
+              With <i>confidence</i> ticked, three lanes under the strip show each event&apos;s probability of the three
+              calls as a bar (in the call&apos;s colour when it says yes, grey when not) and the call&apos;s threshold as a
+              dashed line. Hover or click them as the strip.
+            </li>
+            <li>
+              The <b>PE</b> track (box <i>PE</i> in the ethogram&apos;s toolbar, when the fly has PE data) shows the PE
+              tab&apos;s bursts on top (stronger when the burst holds a PE bout) and its PE bouts below (lighter: PE near
+              food); hover one for its numbers.
+            </li>
+            <li>
+              <b>▣ Event card</b> (off by default, remembered by this browser) opens the event in a card in place of the
+              movie, as in the Leg movements tab: looped over the event ± the seconds
               chosen, at the speed chosen, the event shaded on the bar under the video (a chunk not in a partial movie is
               encoded first: &quot;encoding this clip…&quot;). The ethogram&apos;s cursor follows it. Beside it: the middle leg
               used (left / right / both), rejection, the leg touching the partner and the partner touching the fly, each
               with its probability, threshold and call (— when there is none), the pose contact in the 2 s before, during
               and the 2 s after the event (<code>contact_timing.csv</code>: yes from 2 frames; — while it is not computed),
-              and the owner&apos;s label when the event was reviewed. ✕ goes back to the movie.
+              and the owner&apos;s label when the event was reviewed. ✕ closes the card (Event card off) and goes back to the
+              movie. The same card is the <i>Leg events</i> tab&apos;s.
             </li>
             <li>
               <b>▶▶ Supercut</b> (<Key>a</Key>) plays the events shown one after the other, each once, and fast-forwards

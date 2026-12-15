@@ -45,6 +45,10 @@ const AXIS_H = 24;
 const OVERVIEW_H = 26;
 const LABELS_H = 22;
 const LEGS_H = 26;
+const CONF_LANE_H = 22;               // one lane per call of the leg events' confidence track
+const PE_LANE_H = 12;                 // PE track: bursts on top, bouts below
+const PE_H = 2 * PE_LANE_H + 4;
+const PE_COLOR = '#CC79A7';           // the DEG labels' "inactive + PE"
 const LEG_HIT_PX = 7;                 // a click / hover this close to a leg event picks it
 const LEG_COLORS = { rejection: '#009E73', other: '#8C8C8C', touch: '#E69F00', partner: '#CC79A7' };
 export const MIN_VIEW_WIDTH = 10;     // s
@@ -147,14 +151,17 @@ function useCanvas(canvas, width, height) {
 
 export default function EthogramTrack({
   data, view, onView, cursorT, onSeek, frameOf, chunksize, shade, minBout, themeName,
-  labelRuns, labelClasses, labelVideos, selection, onSelect, legEvents, legOpen, onLegEvent,
+  labelRuns, labelClasses, labelVideos, selection, onSelect, legEvents, legOpen, onLegEvent, legConf, pe,
 }) {
   const [plotEl, setPlotEl] = useState(null);
   const [mainCanvas, setMainCanvas] = useState(null);
   const [overviewCanvas, setOverviewCanvas] = useState(null);
   const [labelsCanvas, setLabelsCanvas] = useState(null);
   const [legsCanvas, setLegsCanvas] = useState(null);
-  const [legHover, setLegHover] = useState(null);      // x on the leg events strip
+  const [legHover, setLegHover] = useState(null);      // { x, where: 'legs' | 'conf' } on the leg events strip / lanes
+  const [confCanvas, setConfCanvas] = useState(null);
+  const [peCanvas, setPeCanvas] = useState(null);
+  const [peHover, setPeHover] = useState(null);        // x on the PE track
   const [labelHover, setLabelHover] = useState(null);  // x on the label strip
   const { width } = useElementSize(plotEl);
   const [hover, setHover] = useState(null);           // { x, row } (t follows the view)
@@ -167,6 +174,9 @@ export default function EthogramTrack({
   const overviewCtx = useCanvas(overviewCanvas, width, OVERVIEW_H);
   const labelsCtx = useCanvas(labelsCanvas, width, LABELS_H);
   const legsCtx = useCanvas(legsCanvas, width, LEGS_H);
+  const confH = (legConf?.length || 0) * CONF_LANE_H;
+  const confCtx = useCanvas(confCanvas, width, confH);
+  const peCtx = useCanvas(peCanvas, width, PE_H);
 
   const [t0, t1] = view;
   const pps = width ? width / (t1 - t0) : 1;           // pixels per second
@@ -393,6 +403,110 @@ export default function EthogramTrack({
     }
   }, [legsCtx, data, width, t0, t1, pps, cursorT, legEvents, legOpen, themeName]);
 
+  // ── leg events' confidence: one lane per call, each event a bar of height p over its span (≥ 2 px), the call's colour when
+  //    the call is yes, faint otherwise; the threshold dashed ──
+  useEffect(() => {
+    const id = requestAnimationFrame(() => drawConf());
+    return () => cancelAnimationFrame(id);
+    function drawConf() {
+      const ctx = confCtx();
+      if (!ctx || !data || !legConf?.length) return;
+      const surface2 = cssVar('--surface-2', '#f8fafc');
+      const border = cssVar('--border', '#e2e8f0');
+      const subtext = cssVar('--subtext', '#64748b');
+      const accent = cssVar('--accent', '#2563eb');
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = surface2;
+      ctx.fillRect(0, 0, width, confH);
+      legConf.forEach((lane, i) => {
+        const top = i * CONF_LANE_H + 2, h = CONF_LANE_H - 4, base = top + h;
+        ctx.fillStyle = border;
+        ctx.fillRect(0, base, width, 1);
+        for (const k of legEvents || []) {
+          const p = k.event?.prediction;
+          const v = p?.[lane.p];
+          if (v == null || k.t == null || k.end < t0 || k.t > t1) continue;
+          const xa = (k.t - t0) * pps;
+          const w = Math.max(2, (k.end - k.t) * pps);
+          const yes = p[lane.call] === 1;
+          ctx.globalAlpha = (k.dim ? 0.35 : 1) * (yes ? 1 : 0.4);
+          ctx.fillStyle = yes ? lane.color : subtext;
+          const bh = Math.max(1, v * h);
+          ctx.fillRect(Math.round(xa), base - bh, w, bh);
+          if (k.key === legOpen) {
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(Math.round(xa) - 1.5, top - 1, w + 3, h + 2);
+          }
+        }
+        ctx.globalAlpha = 1;
+        if (lane.threshold != null) {
+          const y = Math.round(base - lane.threshold * h) + 0.5;
+          ctx.strokeStyle = lane.color;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      });
+      if (cursorT != null) {
+        ctx.fillStyle = accent;
+        ctx.fillRect(Math.round((cursorT - t0) * pps) - 1, 0, 2, confH);
+      }
+    }
+  }, [confCtx, confH, data, width, t0, t1, pps, cursorT, legEvents, legOpen, legConf, themeName]);
+
+  // ── PE: bursts (faint, stronger when they hold a PE bout) on top, PE bouts below (pe_near_food lighter) ──
+  useEffect(() => {
+    const id = requestAnimationFrame(() => drawPe());
+    return () => cancelAnimationFrame(id);
+    function drawPe() {
+      const ctx = peCtx();
+      if (!ctx || !data || !pe) return;
+      const accent = cssVar('--accent', '#2563eb');
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = cssVar('--surface-2', '#f8fafc');
+      ctx.fillRect(0, 0, width, PE_H);
+      ctx.fillStyle = cssVar('--border', '#e2e8f0');
+      ctx.fillRect(0, PE_LANE_H + 1, width, 1);
+      ctx.fillStyle = PE_COLOR;
+      for (const b of pe.bursts) {
+        if (b.t1 < t0 || b.t0 > t1) continue;
+        ctx.globalAlpha = b.pe ? 0.55 : 0.2;
+        ctx.fillRect(Math.round((b.t0 - t0) * pps), 2, Math.max(2, (b.t1 - b.t0) * pps), PE_LANE_H - 3);
+      }
+      for (const b of pe.bouts) {
+        if (b.t1 < t0 || b.t0 > t1) continue;
+        ctx.globalAlpha = b.label === 'pe' ? 1 : 0.5;
+        ctx.fillRect(Math.round((b.t0 - t0) * pps), PE_LANE_H + 4, Math.max(2, (b.t1 - b.t0) * pps), PE_LANE_H - 3);
+      }
+      ctx.globalAlpha = 1;
+      if (cursorT != null) {
+        ctx.fillStyle = accent;
+        ctx.fillRect(Math.round((cursorT - t0) * pps) - 1, 0, 2, PE_H);
+      }
+    }
+  }, [peCtx, data, width, t0, t1, pps, cursorT, pe, themeName]);
+
+  // the PE burst and bout under x (px on the PE track), within 4 px
+  const peAt = useCallback((x) => {
+    if (!pe) return null;
+    const [a, b] = viewRef.current;
+    const scale = width / (b - a);
+    const near = (list) => {
+      let best = null, bestD = Infinity;
+      for (const r of list) {
+        const xa = (r.t0 - a) * scale, xb = Math.max(xa + 2, (r.t1 - a) * scale);
+        const d = x >= xa && x <= xb ? 0 : Math.min(Math.abs(x - xa), Math.abs(x - xb));
+        if (d < bestD) { best = r; bestD = d; }
+      }
+      return bestD <= 4 ? best : null;
+    };
+    const burst = near(pe.bursts), bout = near(pe.bouts);
+    return burst || bout ? { burst, bout } : null;
+  }, [pe, width]);
+
   // the leg event under x (px on the strip): inside it, else the nearest within LEG_HIT_PX; shown ones first
   const legAt = useCallback((x) => {
     if (!legEvents?.length) return null;
@@ -478,7 +592,7 @@ export default function EthogramTrack({
   // (Shift / horizontal scroll: pan) ──
   useEffect(() => {
     if (!mainCanvas || !data) return undefined;
-    const canvases = [mainCanvas, labelsCanvas, legsCanvas].filter(Boolean);
+    const canvases = [mainCanvas, labelsCanvas, legsCanvas, confCanvas, peCanvas].filter(Boolean);
     const onWheel = (e) => {
       e.preventDefault();
       const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
@@ -498,7 +612,7 @@ export default function EthogramTrack({
     };
     canvases.forEach((c) => c.addEventListener('wheel', onWheel, { passive: false }));
     return () => canvases.forEach((c) => c.removeEventListener('wheel', onWheel));
-  }, [mainCanvas, labelsCanvas, legsCanvas, data, width, onView]);
+  }, [mainCanvas, labelsCanvas, legsCanvas, confCanvas, peCanvas, data, width, onView]);
 
   // ── main canvas: drag pans, click moves the cursor, double click zooms in ──
   const dragRef = useRef(null);
@@ -644,14 +758,15 @@ export default function EthogramTrack({
   }
 
   let legTooltip = null;
-  const legHit = legHover != null && !dragRef.current?.moved ? legAt(legHover) : null;
+  const legHit = legHover != null && !dragRef.current?.moved ? legAt(legHover.x) : null;
   if (legHit) {
     const e = legHit.event;
     const p = e.prediction || {};
     const yn = (v) => (v == null ? '—' : v === 1 ? 'yes' : 'no');
     const pf = (v) => (v == null ? '—' : v.toFixed(2));
     legTooltip = (
-      <div className="eth-tooltip" style={{ left: Math.min(legHover + 14, Math.max(0, width - 260)), top: LEGS_H + 4 }} data-leg-tooltip>
+      <div className="eth-tooltip" style={{ left: Math.min(legHover.x + 14, Math.max(0, width - 260)),
+                                            top: (legHover.where === 'conf' ? confH : LEGS_H) + 4 }} data-leg-tooltip>
         <div><b>leg event #{e.event ?? '—'}</b><span className="eth-dim"> · ZT {formatClock(e.start)} · {(e.end - e.start).toFixed(1)} s</span></div>
         {e.scored ? (
           <>
@@ -660,6 +775,24 @@ export default function EthogramTrack({
           </>
         ) : <div className="eth-dim">not scored by the classifier</div>}
         <div className="eth-dim">{e.review?.verdict ? `reviewed: ${e.review.verdict}` : 'not reviewed'} · click to play</div>
+      </div>
+    );
+  }
+
+  let peTooltip = null;
+  const peHit = peHover != null && !dragRef.current?.moved ? peAt(peHover) : null;
+  if (peHit) {
+    const { burst, bout } = peHit;
+    peTooltip = (
+      <div className="eth-tooltip" style={{ left: Math.min(peHover + 14, Math.max(0, width - 260)), top: PE_H + 4 }} data-pe-tooltip>
+        {burst && (
+          <div><b>PE burst {burst.id}</b><span className="eth-dim"> · {formatClock(burst.t0 + (data.zt0 ?? 0))} · {formatDuration(burst.t1 - burst.t0)}
+            {' '}· {burst.nPe} PE bout{burst.nPe === 1 ? '' : 's'} of {burst.n}</span></div>
+        )}
+        {bout ? (
+          <div>bout <b>{bout.label}</b><span className="eth-dim"> · {(bout.t1 - bout.t0).toFixed(2)} s{bout.score != null ? ` · score ${bout.score.toFixed(2)}` : ''}
+            {bout.verdict ? ` · verdict ${bout.verdict}` : ''}</span></div>
+        ) : <div className="eth-dim">no PE bout here</div>}
       </div>
     );
   }
@@ -714,11 +847,61 @@ export default function EthogramTrack({
               role="img"
               aria-label={`${legEvents.filter((k) => !k.dim).length} leg events`}
               onPointerDown={onPointerDown}
-              onPointerMove={(e) => { if (dragRef.current) onPointerMove(e); setLegHover(localX(e)); }}
+              onPointerMove={(e) => { if (dragRef.current) onPointerMove(e); setLegHover({ x: localX(e), where: 'legs' }); }}
               onPointerUp={onLegsUp}
               onPointerLeave={() => setLegHover(null)}
             />
-            {legTooltip}
+            {legHover?.where === 'legs' && legTooltip}
+          </div>
+        </>
+      )}
+      {legEvents && legConf?.length > 0 && (
+        <>
+          <div className="eth-label eth-overview-label eth-lanes-label" style={{ height: confH }}
+               title="The classifier's p of each leg event, one lane per call: the call's colour when it says yes, grey when no; dashed: the threshold">
+            {legConf.map((lane) => (
+              <span key={lane.id} style={{ height: CONF_LANE_H }}>
+                <i className="eth-swatch" style={{ background: lane.color }} />p {lane.short}
+                {lane.threshold != null && <small className="eth-dim"> ≥ {lane.threshold}</small>}
+              </span>
+            ))}
+          </div>
+          <div className="eth-plot">
+            <canvas
+              ref={setConfCanvas}
+              data-leg-conf
+              style={{ width: '100%', height: confH, display: 'block', cursor: legHit ? 'pointer' : 'crosshair', touchAction: 'none' }}
+              role="img"
+              aria-label="Confidence of the leg events' calls"
+              onPointerDown={onPointerDown}
+              onPointerMove={(e) => { if (dragRef.current) onPointerMove(e); setLegHover({ x: localX(e), where: 'conf' }); }}
+              onPointerUp={onLegsUp}
+              onPointerLeave={() => setLegHover(null)}
+            />
+            {legHover?.where === 'conf' && legTooltip}
+          </div>
+        </>
+      )}
+      {pe && (
+        <>
+          <div className="eth-label eth-overview-label eth-lanes-label" style={{ height: PE_H }}
+               title="Proboscis extension (the PE tab's data): bursts on top (stronger when one holds a PE bout), PE bouts below (lighter: PE near food)">
+            <span style={{ height: PE_LANE_H + 2 }}><i className="eth-swatch" style={{ background: PE_COLOR, opacity: 0.5 }} />PE bursts</span>
+            <span style={{ height: PE_LANE_H + 2 }}><i className="eth-swatch" style={{ background: PE_COLOR }} />PE bouts</span>
+          </div>
+          <div className="eth-plot">
+            <canvas
+              ref={setPeCanvas}
+              data-pe-strip
+              style={{ width: '100%', height: PE_H, display: 'block', cursor: 'crosshair', touchAction: 'none' }}
+              role="img"
+              aria-label={`${pe.bursts.length} PE bursts, ${pe.bouts.length} PE bouts`}
+              onPointerDown={onPointerDown}
+              onPointerMove={(e) => { if (dragRef.current) onPointerMove(e); setPeHover(localX(e)); }}
+              onPointerUp={onPointerUp}
+              onPointerLeave={() => setPeHover(null)}
+            />
+            {peTooltip}
           </div>
         </>
       )}

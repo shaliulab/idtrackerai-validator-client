@@ -12,6 +12,11 @@
 // contact before / during / after from contact_timing.csv, the owner's review). "Supercut" (key a) plays event after event, once
 // each, and fast-forwards between them: the ethogram's cursor and the video sweep to the next event in at most FF_MAX_S seconds.
 // Missing files or columns show "—", never an error.
+// The card (LegEventPanel) is optional in the Ethograms tab ("Event card", fh-ethogram-legs-card, closed by default): closed, ◀ / ▶
+// only move the ethogram's cursor and the fly's movie to the event (a Supercut still opens it while it runs). LegIndicators shows
+// above the video the three calls of the event at the current frame (rejection, focal touches partner, partner touches focal) as
+// lights, lit = yes; "confidence" (fh-ethogram-legs-conf) adds under the "Leg events" strip one lane per call with each event's p
+// and the call's threshold (EthogramTrack). The Leg events tab (LegEventsTab.js) browses the same events with the same parts.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api from './api';
 import { formatClock } from './EthogramTrack';
@@ -42,6 +47,16 @@ const useStored = (key, initial) => {
 export const legKey = (e) => clipKey(e);
 const typing = (e) => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName) || e.target?.isContentEditable;
 
+// the three calls of an event: the card's fields, the indicator lights, the confidence lanes
+export const CALLS = [
+  { id: 'rejection', label: 'Rejection', short: 'rejection', call: 'rejection_call', p: 'p_middle', threshold: 'middle_threshold',
+    color: LEG_COLORS.rejection },
+  { id: 'touch', label: 'Focal touches partner', short: 'focal touches', call: 'touch_call', p: 'p_touch', threshold: 'touch_threshold',
+    color: LEG_COLORS.touch },
+  { id: 'partner', label: 'Partner touches focal', short: 'partner touches', call: 'partner_touch_call', p: 'p_partner_touch',
+    threshold: 'partner_touch_threshold', color: LEG_COLORS.partner },
+];
+
 const touches = (e, kind) => {
   const p = e.prediction || {};
   if (kind === 'leg') return p.touch_call === 1;
@@ -50,7 +65,7 @@ const touches = (e, kind) => {
 };
 
 // ── state of the fly's events: fetched, filtered, the open one, the switcher ──
-export function useLegEvents({ fly, active, zt0 }) {
+export function useLegEvents({ fly, active, zt0, panelAlways = false }) {
   const [data, setData] = useState(null);          // /api/legs/keypoints
   const [error, setError] = useState(null);
   const [show, setShow] = useStored('fh-ethogram-legs-show', true);
@@ -61,6 +76,8 @@ export function useLegEvents({ fly, active, zt0 }) {
   const [speed, setSpeed] = useStored('fh-ethogram-legs-speed', 0.5);
   const [pad, setPad] = useStored('fh-ethogram-legs-pad', 2);
   const [loop, setLoop] = useStored('fh-ethogram-legs-loop', true);
+  const [card, setCard] = useStored('fh-ethogram-legs-card', false);    // the event card in the Ethograms tab
+  const [conf, setConf] = useStored('fh-ethogram-legs-conf', true);     // the confidence lanes under the strip
   const [openKey, setOpenKey] = useState(null);
   const [autoplay, setAutoplay] = useState(false);
 
@@ -88,17 +105,43 @@ export function useLegEvents({ fly, active, zt0 }) {
     && (!onlyTouches || touches(e, touchKind)), [onlyRejections, onlyTouches, touchKind]);
   const shown = useMemo(() => pool.filter(pass), [pool, pass]);
   const open = useMemo(() => all.find((e) => e.key === openKey) || null, [all, openKey]);
-  const openPos = open ? shown.findIndex((e) => e.key === open.key) : -1;
+  // the card is up: the open event plays in LegEventPanel (always in the Leg events tab; in the Ethograms tab when asked for,
+  // or while a supercut runs)
+  const panel = Boolean(open) && (panelAlways || card || autoplay);
 
-  // the next / previous shown event: from the open one, else from the cursor (movie s)
+  // the event at a ZT second (pool, time order): the first one holding it
+  const eventAt = useCallback((zt) => {
+    if (zt == null) return null;
+    let lo = 0, hi = pool.length;          // first event starting after zt
+    while (lo < hi) { const m = (lo + hi) >> 1; if (pool[m].start <= zt) lo = m + 1; else hi = m; }
+    for (let i = lo - 1; i >= 0 && i >= lo - 8; i--) if (pool[i].end >= zt) return pool[i];
+    return null;
+  }, [pool]);
+
+  // the next / previous shown event: from the open one while its card is up, else from the cursor (movie s)
   const neighbour = useCallback((dir, cursorT) => {
     if (!shown.length) return null;
-    const ref = open ? open.start : (cursorT != null && zt0 != null ? cursorT + zt0 : null);
+    const atCursor = cursorT != null && zt0 != null ? cursorT + zt0 : null;
+    const ref = panel || atCursor == null ? (open ? open.start : atCursor) : atCursor;
+    const eps = panel ? 1e-6 : 0.05;       // the movie may put the cursor a frame off the start it was sent to
     if (ref == null) return dir > 0 ? shown[0] : shown[shown.length - 1];
-    if (dir > 0) return shown.find((e) => e.start > ref + 1e-6) || null;
-    for (let i = shown.length - 1; i >= 0; i--) if (shown[i].start < ref - 1e-6) return shown[i];
+    if (dir > 0) return shown.find((e) => e.start > ref + eps) || null;
+    for (let i = shown.length - 1; i >= 0; i--) if (shown[i].start < ref - eps) return shown[i];
     return null;
-  }, [shown, open, zt0]);
+  }, [shown, open, zt0, panel]);
+  const openPos = open ? shown.findIndex((e) => e.key === open.key) : -1;
+
+  // the confidence lanes EthogramTrack draws under the strip: one per call, its p and threshold (the file's, never hard-coded)
+  const confLanes = useMemo(() => {
+    if (!show || !conf || zt0 == null || !pool.some((e) => e.scored)) return null;
+    const first = (field) => {
+      for (const e of pool) { const v = e.prediction?.[field]; if (v != null) return v; }
+      return null;
+    };
+    return CALLS.map((c) => ({
+      ...c, threshold: first(c.threshold) ?? (c.id === 'partner' ? data?.partner_touch_threshold ?? null : null),
+    }));
+  }, [show, conf, zt0, pool, data]);
 
   // what EthogramTrack draws
   const keypoints = useMemo(() => (show && zt0 != null ? pool.map((e) => ({
@@ -109,26 +152,35 @@ export function useLegEvents({ fly, active, zt0 }) {
   })) : null), [show, pool, pass, zt0]);
 
   return {
-    data, error, reload: load, all, pool, shown, open, openPos, openKey, setOpenKey, neighbour, keypoints,
-    show, setShow, population: pop, setPopulation, nScored, onlyRejections, setOnlyRejections, onlyTouches, setOnlyTouches,
+    data, error, reload: load, all, pool, shown, open, openPos, openKey, setOpenKey, neighbour, keypoints, eventAt, panel, zt0, confLanes,
+    card, setCard, conf, setConf, show, setShow, population: pop, setPopulation, nScored, onlyRejections, setOnlyRejections, onlyTouches, setOnlyTouches,
     touchKind, setTouchKind, speed, setSpeed, pad, setPad, loop, setLoop, autoplay, setAutoplay,
   };
 }
 
 // ── the switcher: above the ethogram ──
-export function LegEventBar({ legs, cursorT, onOpen, active }) {
+export function LegEventBar({ legs, cursorT, onOpen, active, inTab = false }) {
   const {
-    data, error, all, pool, shown, open, openPos, neighbour, show, setShow, population, setPopulation, nScored,
+    data, error, all, pool, shown, open, neighbour, show, setShow, population, setPopulation, nScored, panel, eventAt,
+    card, setCard, conf, setConf, setOpenKey, zt0,
     onlyRejections, setOnlyRejections, onlyTouches, setOnlyTouches, touchKind, setTouchKind, autoplay, setAutoplay,
   } = legs;
+  // where we are: the open event while its card is up, else the event at the cursor
+  const here = panel ? open : (cursorT != null && zt0 != null ? eventAt(cursorT + zt0) : null);
+  const herePos = here ? shown.findIndex((e) => e.key === here.key) : -1;
+  // opening the card shows the event at the cursor, else the last one gone to
+  const toggleCard = useCallback(() => {
+    if (!card && here) setOpenKey(here.key);
+    setCard(!card);
+  }, [card, here, setOpenKey, setCard]);
   const go = useCallback((dir) => {
     const e = neighbour(dir, cursorT);
     if (e) onOpen(e);
   }, [neighbour, cursorT, onOpen]);
   const toggleAuto = useCallback(() => {
-    if (!autoplay && !open) { const e = neighbour(1, cursorT); if (!e) return; onOpen(e); }
+    if (!autoplay && !panel) { const e = here || neighbour(1, cursorT); if (!e) return; onOpen(e); }
     setAutoplay(!autoplay);
-  }, [autoplay, open, neighbour, cursorT, onOpen, setAutoplay]);
+  }, [autoplay, panel, here, neighbour, cursorT, onOpen, setAutoplay]);
 
   // keys: , / . previous / next event, a supercut on / off
   const keyRef = useRef(null);
@@ -152,9 +204,11 @@ export function LegEventBar({ legs, cursorT, onOpen, active }) {
   const prev = neighbour(-1, cursorT), next = neighbour(1, cursorT);
   return (
     <div className="lk-bar" data-leg-events={all.length} data-leg-shown={shown.length}>
-      <label className="lk-title" title="Show the leg events as keypoints on the ethogram">
-        <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Leg events
-      </label>
+      {inTab ? <span className="lk-title">Leg events</span> : (
+        <label className="lk-title" title="Show the leg events as keypoints on the ethogram">
+          <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Leg events
+        </label>
+      )}
       <span className="lk-legend" aria-hidden="true">
         <span><i className="lk-sw" style={{ background: LEG_COLORS.rejection }} />rejection</span>
         <span><i className="lk-sw" style={{ background: LEG_COLORS.other }} />no</span>
@@ -163,14 +217,20 @@ export function LegEventBar({ legs, cursorT, onOpen, active }) {
       </span>
       <span className="lk-group">
         <button onClick={() => go(-1)} disabled={!prev} title="Previous event (,)" data-action="leg-prev">◀</button>
-        <span className="lk-pos" data-leg-pos={openPos + 1}>
-          {open && openPos >= 0 ? <><b>{openPos + 1}</b> / {shown.length}</> : <>{shown.length} shown</>}
+        <span className="lk-pos" data-leg-pos={herePos + 1}>
+          {here && herePos >= 0 ? <><b>{herePos + 1}</b> / {shown.length}</> : <>{shown.length} shown</>}
         </span>
         <button onClick={() => go(1)} disabled={!next} title="Next event (.)" data-action="leg-next">▶</button>
         <button className={autoplay ? 'active' : ''} onClick={toggleAuto} disabled={!shown.length}
                 title="Supercut (a): play the events one after the other, fast-forwarding between them" data-action="leg-autoplay">
           {autoplay ? '■ Stop supercut' : '▶▶ Supercut'}
         </button>
+        {!inTab && (
+          <button className={card ? 'active' : ''} onClick={toggleCard} aria-pressed={card} data-action="leg-card" data-leg-card={card ? 1 : 0}
+                  title="Show the event's card (its clip, predictions and label) above the ethogram. Off: ◀ ▶ move the ethogram and the movie to the event">
+            ▣ Event card
+          </button>
+        )}
       </span>
       <span className="lk-group">
         <label title="The classifier's events (gui_predictions.csv), or every event of the middle-leg detector">
@@ -192,6 +252,38 @@ export function LegEventBar({ legs, cursorT, onOpen, active }) {
             {TOUCH_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
           </select>
         )}
+        {!inTab && (
+          <label title="Under the Leg events strip: each event's p of the three calls, with the call's threshold (dashed)">
+            <input type="checkbox" checked={conf} onChange={(e) => setConf(e.target.checked)} disabled={!show} data-leg-conf-toggle />
+            confidence
+          </label>
+        )}
+      </span>
+    </div>
+  );
+}
+
+// ── the three calls of the event at the current frame, as lights above the video: lit = yes, dim = no, dashed = no call ──
+export function LegIndicators({ event, note }) {
+  const p = event?.prediction || null;
+  return (
+    <div className="lk-lights" data-leg-indicators={event ? event.key : ''} role="status" aria-live="off">
+      {CALLS.map((c) => {
+        const v = p ? p[c.call] : null;
+        const state = v == null ? 'na' : v === 1 ? 'on' : 'off';
+        const prob = p?.[c.p];
+        return (
+          <span key={c.id} className={`lk-light ${state}`} style={{ '--lk-c': c.color }} data-light={c.id} data-value={state}
+                title={event ? `${c.label}: ${state === 'na' ? 'no call' : state === 'on' ? 'yes' : 'no'}${prob != null ? ` (p ${prob.toFixed(2)})` : ''}`
+                  : 'no leg event at this frame'}>
+            <i className="lk-lamp" aria-hidden="true" />
+            <span className="lk-light-name">{c.label}</span>
+            <b>{state === 'na' ? '—' : state === 'on' ? 'yes' : 'no'}</b>
+          </span>
+        );
+      })}
+      <span className="lk-lights-note" data-leg-indicators-note>
+        {event ? <>event #{event.event ?? '—'}{!event.scored && ' · not classified'}</> : (note || 'no leg event at this frame')}
       </span>
     </div>
   );

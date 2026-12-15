@@ -721,6 +721,9 @@ button.ov-sheet.ov-sheet-error { border-color: var(--danger); color: var(--dange
 .eth-plot { position: relative; min-width: 0; }
 .eth-overview { cursor: grab; border-radius: 3px; }
 .eth-overview-label { color: var(--subtext); font-size: 12px; padding-left: 24px; }
+.eth-lanes-label { flex-direction: column; align-items: stretch; gap: 0; }
+.eth-lanes-label > span { display: flex; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
+.eth-lanes-label small { margin-left: 3px; }
 .eth-tooltip {
   position: absolute; z-index: 5; pointer-events: none; width: max-content; max-width: 260px;
   padding: 6px 8px; border-radius: var(--radius); border: 1px solid var(--border-strong);
@@ -1276,6 +1279,15 @@ button[data-action=next-uncertain] { white-space: nowrap; }
 
   .eth-fly { max-width: 100%; }
   .eth-fly select { max-width: 100%; }
+  /* the ethogram's label column narrower, so its tracks (behaviors, leg events, confidence, PE) keep most of the width */
+  .eth { grid-template-columns: 136px minmax(0, 1fr); }
+  .eth-label { gap: 3px; padding-right: 4px; font-size: 12px; }
+  .eth-share { display: none; }
+  .eth .eth-jump { min-width: 22px; min-height: 0; height: 24px; padding: 0 3px; }
+  .eth-swatch { margin-right: 0; }
+  .eth-overview-label { padding-left: 2px; font-size: 11px; }
+  .eth-lanes-label > span { font-size: 10.5px; }
+  .eth-lanes-label small { display: none; }
 
   .qc-row { grid-template-columns: 1fr; }
   .qc-verdict { flex-wrap: wrap; }
