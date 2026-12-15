@@ -94,11 +94,6 @@ const LEG_NAME = { mL: 'left', mR: 'right', both: 'both' };
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const keyOf = (e) => `${e.fly}|${e.start}|${e.end}`;
-// frames from a deepethogram clip's range to where the bout's time maps ("-539432": before its first frame)
-const degShift = (frame, e) => {
-  const d = frame < e.deg_first ? frame - e.deg_first : frame - e.deg_last;
-  return `${d > 0 ? '+' : ''}${d}`;
-};
 const formatZT = (zt) => {
   const s = Math.round(zt);
   const pad = (n) => String(n).padStart(2, '0');
@@ -470,21 +465,6 @@ export default function LegValidator({ active }) {
     return () => { cancelled = true; };
   }, [event?.fly, event?.event]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // a deepethogram bout: does its start (pose t, ZT s) map into the frames of its deepethogram clip? (the player's own mapping)
-  const [degFrame, setDegFrame] = useState(null);   // {key, frame} of the open bout
-  useEffect(() => {
-    setDegFrame(null);
-    if (!event?.deg_missed || event.deg_first == null) return undefined;
-    let cancelled = false;
-    const k = keyOf(event);
-    api.get(`/api/ethogram/${event.fly}/locate`, { params: { zt: event.start } })
-      .then(({ data }) => { if (!cancelled) setDegFrame({ key: k, frame: unwrap(data).frame_number }); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [event?.fly, event?.start, event?.deg_missed]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const degOff = event?.deg_missed && degFrame && degFrame.key === keyOf(event) && degFrame.frame != null
-    && (degFrame.frame < event.deg_first || degFrame.frame > event.deg_last) ? degFrame.frame : null;
-
   useEffect(() => { setNotesDraft(event?.notes || ''); }, [event?.fly, event?.start]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── movie: the fly's HLS stream, looped over the event (clipVideo.useEventLoop, shared with the Ethograms tab) ──
@@ -749,12 +729,7 @@ export default function LegValidator({ active }) {
                 {' '}· <b>deepethogram bout missed by the detector</b>
                 {!blind && <>{event.deg_reason ? `: ${event.deg_reason}` : ''} · p —
                   {event.deg_clip && <> · clip <span className="leg-deg-clip" title={event.deg_note}>{event.deg_clip}</span></>}</>}
-                {degOff != null && (
-                  <span className="leg-deg-off" data-legs-deg-off={degOff}>
-                    {' '}⚠ its time maps to frame {degOff}, outside the clip's frames {event.deg_first}–{event.deg_last}
-                    {' '}({degShift(degOff, event)} frames): the movie may show another moment
-                  </span>
-                )}
+                {event.frame_start != null && <span data-legs-deg-frames={event.frame_start}> · frames {event.frame_start}–{event.frame_end}</span>}
               </span> : <>
               {!blind && <> · {LEG_NAME[event.leg] || event.leg} · {event.strokes} strokes
                 {event.alone ? ' · middle legs alone' : ` · front ${event.front_strokes}, hind ${event.hind_strokes} strokes`}</>}

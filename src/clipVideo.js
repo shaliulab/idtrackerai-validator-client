@@ -18,6 +18,10 @@ export const clipKey = (e) => `${e.fly}|${e.start}|${e.end}`;
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const waiting = (s) => s === 'queued' || s === 'encoding' || s === 'missing';
 
+// an event with its own frames (the deepethogram bouts' frame_start / frame_end): placed with them, not by mapping its ZT start
+export const hasFrames = (e) => e?.frame_start != null && e?.frame_end != null;
+const withFrames = (e) => (hasFrames(e) ? { frame_start: e.frame_start, frame_end: e.frame_end } : {});
+
 export const isNoVideo = (statuses, e) => Boolean(e) && statuses[clipKey(e)]?.state === 'no_video';
 
 // statuses {clipKey: {state, reason, version, ...}} of every event asked about, kept across selections
@@ -28,7 +32,7 @@ export function useClipStatus(active, upcoming, pad) {
     if (!active || !upcoming.length) return undefined;
     let cancelled = false;
     let timer = null;
-    const list = upcoming.map((e) => ({ fly: e.fly, start: e.start, end: e.end }));
+    const list = upcoming.map((e) => ({ fly: e.fly, start: e.start, end: e.end, ...withFrames(e) }));
     const ask = async () => {
       try {
         const { data } = await api.post('/api/clips/status', { events: list, pad: Math.max(0, Number(pad) || 0), encode: true });
@@ -143,7 +147,8 @@ export function useEventLoop({ active, event, pad, speed, loop, lead = 'play', l
     let cancelled = false;
     (async () => {
       try {
-        const { data } = await api.get(`/api/ethogram/${event.fly}/locate`, { params: { zt: event.start } });
+        const params = hasFrames(event) ? { frame_number: event.frame_start } : { zt: event.start };
+        const { data } = await api.get(`/api/ethogram/${event.fly}/locate`, { params });
         if (cancelled) return;
         const m0 = unwrap(data).movie_time;
         if (m0 == null) { setMediaError('cannot place the event in the movie'); return; }
@@ -172,7 +177,7 @@ export function useEventLoop({ active, event, pad, speed, loop, lead = 'play', l
       }
     })();
     return () => { cancelled = true; };
-  }, [active, event?.fly, event?.start, pad, ready]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, event?.fly, event?.start, event?.frame_start, pad, ready]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // the <video> may be unmounted (the panel closed): forget the stream then, so the next mount loads it again
   useEffect(() => () => {

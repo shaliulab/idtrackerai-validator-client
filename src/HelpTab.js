@@ -547,8 +547,8 @@ export default function HelpTab() {
               <b>deepethogram bouts missed by the detector</b> (selection; <code>model/deg_missed_queue.csv</code>, the whole file
               in its order): bouts deepethogram labelled that the detector did not find. They are not detector events: no
               strokes, trace or p (shown as —), leg <i>both</i>. The event line says why the detector missed the bout and names
-              the deepethogram clip; when the bout's time maps outside that clip's frames it warns in orange (the movie may then
-              show another moment). Verdicts are saved as for any event.
+              the deepethogram clip and the bout's frames, which place it in the movie when the file has them. Verdicts are saved
+              as for any event.
             </li>
           </ul>
         </Section>
