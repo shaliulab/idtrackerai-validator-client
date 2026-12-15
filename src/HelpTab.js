@@ -543,6 +543,13 @@ export default function HelpTab() {
               <i>difficult for the model</i> (p_middle near its threshold, or a rejection with p_touch near its threshold; sampled
               with the seed as the other selections).
             </li>
+            <li>
+              <b>deepethogram bouts missed by the detector</b> (selection; <code>model/deg_missed_queue.csv</code>, the whole file
+              in its order): bouts deepethogram labelled that the detector did not find. They are not detector events: no
+              strokes, trace or p (shown as —), leg <i>both</i>. The event line says why the detector missed the bout and names
+              the deepethogram clip; when the bout's time maps outside that clip's frames it warns in orange (the movie may then
+              show another moment). Verdicts are saved as for any event.
+            </li>
           </ul>
         </Section>
 

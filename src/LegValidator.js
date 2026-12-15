@@ -14,7 +14,9 @@
 // answers every save with the new marks). Blind labelling: on events without a verdict the calls stay hidden unless "show model
 // before review" (fh-legs-show-pred) is ticked; so does the movements' p of those events. Selections "disagreements with the model"
 // (reviewed events, the model's most confident first, filter any / rejection / touch / side: fh-legs-disagree) and "difficult for
-// the model" (sampled with the seed as the other selections).
+// the model" (sampled with the seed as the other selections). "deepethogram bouts missed by the detector" (deg_missed:
+// model/deg_missed_queue.csv, the whole file in its order) lists bouts that are not detector events (deg_missed: synthetic event
+// id, leg both, no p, strokes or trace): the event line says why the detector missed it and names the deepethogram clip.
 //
 // Colours: Okabe-Ito, and every leg also has its own line type (left middle solid, right middle dashed, front dotted, hind dash-dot).
 
@@ -61,6 +63,7 @@ const SELECTIONS = [
   { id: 'clean', label: 'clean pose' },
   { id: 'clean_alone_immobile', label: 'clean pose, middle legs alone, while immobile' },
   { id: 'model', label: 'model: review queue of the classifier (leg_movements_model.py: uncertain or contact events)' },
+  { id: 'deg_missed', label: 'deepethogram bouts missed by the detector' },
   { id: 'movements', label: 'counted movements (classifier), all' },
   { id: 'movements_near', label: 'counted movements, near another fly' },
   { id: 'movements_away', label: 'counted movements, away from other flies' },
@@ -91,6 +94,11 @@ const LEG_NAME = { mL: 'left', mR: 'right', both: 'both' };
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const keyOf = (e) => `${e.fly}|${e.start}|${e.end}`;
+// frames from a deepethogram clip's range to where the bout's time maps ("-539432": before its first frame)
+const degShift = (frame, e) => {
+  const d = frame < e.deg_first ? frame - e.deg_first : frame - e.deg_last;
+  return `${d > 0 ? '+' : ''}${d}`;
+};
 const formatZT = (zt) => {
   const s = Math.round(zt);
   const pad = (n) => String(n).padStart(2, '0');
@@ -273,7 +281,7 @@ function ModelCalls({ event, info, visible, onShow }) {
   }
   if (!event) return null;
   const p = event.prediction;
-  if (!p) return <span className="leg-model-note">model: no prediction for this event</span>;
+  if (!p) return <span className="leg-model-note">{event.deg_missed ? 'model: a deepethogram bout, not scored' : 'model: no prediction for this event'}</span>;
   if (!visible) {
     return (
       <span className="leg-model-note" data-leg-model="hidden">
@@ -454,13 +462,28 @@ export default function LegValidator({ active }) {
   // ── trace of the event ──
   useEffect(() => {
     setTrace(null);
-    if (!event) return undefined;
+    if (!event || event.deg_missed) return undefined;   // a deepethogram bout: the detector has no trace of it
     let cancelled = false;
     api.get(`${API}/trace`, { params: { fly: event.fly, event: event.event } })
       .then(({ data }) => { if (!cancelled) setTrace(unwrap(data)); })
       .catch(() => { if (!cancelled) setTrace(null); });
     return () => { cancelled = true; };
   }, [event?.fly, event?.event]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a deepethogram bout: does its start (pose t, ZT s) map into the frames of its deepethogram clip? (the player's own mapping)
+  const [degFrame, setDegFrame] = useState(null);   // {key, frame} of the open bout
+  useEffect(() => {
+    setDegFrame(null);
+    if (!event?.deg_missed || event.deg_first == null) return undefined;
+    let cancelled = false;
+    const k = keyOf(event);
+    api.get(`/api/ethogram/${event.fly}/locate`, { params: { zt: event.start } })
+      .then(({ data }) => { if (!cancelled) setDegFrame({ key: k, frame: unwrap(data).frame_number }); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [event?.fly, event?.start, event?.deg_missed]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const degOff = event?.deg_missed && degFrame && degFrame.key === keyOf(event) && degFrame.frame != null
+    && (degFrame.frame < event.deg_first || degFrame.frame > event.deg_last) ? degFrame.frame : null;
 
   useEffect(() => { setNotesDraft(event?.notes || ''); }, [event?.fly, event?.start]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -597,7 +620,7 @@ export default function LegValidator({ active }) {
   const verdictButton = (v, i, e, small) => {
     const on = e.verdict === v.id;
     return (
-      <button key={v.id} title={`${v.title} (${i + 1})`}
+      <button key={v.id} title={`${v.title} (${i + 1})`} data-legs-verdict={v.id} data-small={small ? '1' : undefined}
               onClick={(ev) => { ev.stopPropagation(); if (e === event) setVerdict(v.id); else save(e, { verdict: on ? null : v.id }); }}
               className="leg-verdict"
               style={{
@@ -720,8 +743,19 @@ export default function LegValidator({ active }) {
         </div>
         <div className="leg-trace-col">
           {event && (
-            <div className="leg-event-line" data-legs-event={keyOf(event)}>
+            <div className={`leg-event-line${event.deg_missed ? ' leg-deg' : ''}`} data-legs-event={keyOf(event)}>
               <b>{event.fly}</b> · ZT {formatZT(event.start)} · {(event.end - event.start).toFixed(1)} s
+              {event.deg_missed ? <span data-legs-deg>
+                {' '}· <b>deepethogram bout missed by the detector</b>
+                {!blind && <>{event.deg_reason ? `: ${event.deg_reason}` : ''} · p —
+                  {event.deg_clip && <> · clip <span className="leg-deg-clip" title={event.deg_note}>{event.deg_clip}</span></>}</>}
+                {degOff != null && (
+                  <span className="leg-deg-off" data-legs-deg-off={degOff}>
+                    {' '}⚠ its time maps to frame {degOff}, outside the clip's frames {event.deg_first}–{event.deg_last}
+                    {' '}({degShift(degOff, event)} frames): the movie may show another moment
+                  </span>
+                )}
+              </span> : <>
               {!blind && <> · {LEG_NAME[event.leg] || event.leg} · {event.strokes} strokes
                 {event.alone ? ' · middle legs alone' : ` · front ${event.front_strokes}, hind ${event.hind_strokes} strokes`}</>}
               {' '}· immobile {event.immobile_s != null ? `${Math.round(event.immobile_s)} s` : '—'} before
@@ -729,9 +763,14 @@ export default function LegValidator({ active }) {
               {!blind && event.near != null && (event.near
                 ? <> · <b>near {event.partner ? `fly ${event.partner.split('__').pop()}` : 'another fly'}</b></>
                 : ' · away from other flies')}
+              </>}
             </div>
           )}
-          {blind ? <div className="leg-trace leg-empty">detector's call hidden</div> : (
+          {blind ? <div className="leg-trace leg-empty">detector's call hidden</div> : event?.deg_missed ? (
+            <div className="leg-trace leg-empty" data-legs-deg-note>
+              no detector trace: deepethogram found this bout, the detector did not{event.deg_note ? ` (${event.deg_note})` : ''}
+            </div>
+          ) : (
             <>
               <Legend showOthers={showOthers} />
               {event && <LegTrace trace={trace} event={event} playT={playT} onSeek={seekTrace} showOthers={showOthers} />}
@@ -844,9 +883,9 @@ export default function LegValidator({ active }) {
                   <td>{(e.end - e.start).toFixed(1)} s</td>
                   {!blind && <>
                     <td>{LEG_NAME[e.leg] || e.leg}</td>
-                    <td>{e.strokes}</td>
+                    <td title={e.deg_missed ? e.deg_note : undefined}>{e.deg_missed ? `DEG: ${e.deg_reason || 'missed'}` : e.strokes}</td>
                     <td>{e.amplitude?.toFixed(2)}</td>
-                    <td>{e.front_strokes} / {e.hind_strokes}</td>
+                    <td>{e.front_strokes == null ? '—' : `${e.front_strokes} / ${e.hind_strokes}`}</td>
                     <td className={e.clean === true || e.clean === 'True' ? undefined : 'leg-unclean'}>
                       {e.tip_score != null ? `${e.tip_score.toFixed(2)} / ${Math.round(100 * e.jump_fraction)}%` : '—'}
                     </td>
