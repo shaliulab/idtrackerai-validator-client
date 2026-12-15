@@ -906,6 +906,33 @@ class DataMap extends Map {
 // The checks of the last integrate / save (flyhostel's integration_checks.json, /api/annotate/scenes `checks`):
 // fragments that carry more than one identity (Write validated tables refuses them) and the stretches of frames
 // where some fly has no row (a warning). A row opens its first frame.
+// Write validated tables (save_plan of the server): what is written and, when frames now in the validated tables are not
+// written again, what is lost (save-human-annotations replaces the tables with the integration of the range)
+const nf = (n) => Number(n).toLocaleString();
+const ztOfClock = (clock, zt0) => (clock == null ? null : `ZT ${fmtZtShort(clock / 3600 - zt0)}`);
+const spanText = (first, last, firstClock, lastClock, zt0) => {
+  const a = ztOfClock(firstClock, zt0);
+  const b = ztOfClock(lastClock, zt0);
+  return `${a && b ? `${a} – ${b.slice(3)}, ` : ''}frames ${first}–${last}`;
+};
+const writeText = (plan) => (plan.new.rows
+  ? `${nf(plan.new.frames)} frames (${nf(plan.new.rows)} rows), frames ${plan.new.first}–${plan.new.last}`
+  : 'nothing (no row of the integration in this range)');
+const dropText = (plan, zt0) => {
+  const { lost, current } = plan;
+  const lines = [
+    `This write would DROP ${nf(lost.frames)} frames (${nf(lost.rows)} rows) now in the validated tables, `
+    + `${spanText(lost.first, lost.last, lost.first_clock, lost.last_clock, zt0)}: `
+    + `the tables hold ${nf(current.frames)} frames (frames ${current.first}–${current.last}) and the write keeps only ${writeText(plan)}. `
+    + 'Write validated tables replaces the tables with the last integration of this range: frames outside it are lost '
+    + '(integrate a range covering them, then write, to have them back).',
+  ];
+  if (lost.n_spans > 1) {
+    lines.push(`Dropped in ${lost.n_spans} stretch${lost.n_spans === 1 ? '' : 'es'}${lost.n_spans > lost.spans.length ? ` (the ${lost.spans.length} largest)` : ''}:`);
+    lost.spans.forEach((sp) => lines.push(`  • ${spanText(sp.first, sp.last, sp.first_clock, sp.last_clock, zt0)}: ${nf(sp.frames)} frames, ${nf(sp.rows)} rows`));
+  }
+  return lines.join('\n');
+};
 const conflictsText = (n) => `${n} fragment${n === 1 ? '' : 's'} with more than one identity`;
 function IntegrationChecks({ checks, current, go }) {
   if (!checks) return null;
@@ -2774,18 +2801,41 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     return () => window.removeEventListener('keydown', onKey);
   }, [active]);
 
-  // save: allow = write even when a fragment carries more than one identity (--allow-fragment-identity-conflicts)
-  const integrate = useCallback((mode, allow = false) => {
-    const checks = info?.checks;
-    if (mode === 'save' && !allow && checks && !checks.ok) {
-      if (!window.confirm(`The last check found ${conflictsText(checks.n_fragment_conflicts)} (listed under "After the last integration"): `
-        + 'the database would hold flies that change identity inside a fragment. Fix the boxes and integrate again, '
-        + 'or OK to write the validated tables anyway.')) return;
-      allow = true;
-    } else if (mode === 'save' && !allow && !window.confirm(
-      'Write IDENTITY_VAL, ROI_0_VAL and CONCATENATION_VAL of this experiment\'s database from the last integration? The validated tables are replaced.')) return;
-    api.post('/api/annotate/integrate', { mode, start_zt: zt.start, end_zt: zt.end, range: onlyAnnotated ? 'annotated' : 'tracked',
-                                          allow_fragment_identity_conflicts: allow })
+  // save: allow = write even when a fragment carries more than one identity (--allow-fragment-identity-conflicts),
+  // allowDrop = write even when frames now in the validated tables are not written again (they are lost; save_plan)
+  const integrate = useCallback(async (mode, allow = false, allowDrop = false) => {
+    const range = { start_zt: zt.start, end_zt: zt.end };
+    if (mode === 'save' && !(allow && allowDrop)) {
+      const checks = info?.checks;
+      const conflicts = !allow && checks && !checks.ok;
+      let plan = null;
+      let planError = null;
+      if (!allowDrop) {
+        try {
+          log('info', 'Write validated tables: comparing the integration with the validated tables of the database…');
+          plan = unwrap((await api.get('/api/annotate/save_plan', { params: range })).data);
+        } catch (err) { planError = errorOf(err); }
+      }
+      const lost = plan?.lost;
+      const parts = [];
+      if (conflicts) {
+        parts.push(`The last check found ${conflictsText(checks.n_fragment_conflicts)} (listed under "After the last integration"): `
+          + 'the database would hold flies that change identity inside a fragment. Fix the boxes and integrate again, or write anyway.');
+      }
+      if (lost) parts.push(dropText(plan, zt0));
+      if (!parts.length && !allow) {         // allow: asked already (the write refused for fragments), nothing new to say
+        parts.push(plan ? `Write IDENTITY_VAL, ROI_0_VAL and CONCATENATION_VAL of this experiment's database from the last integration: ${writeText(plan)}. `
+                          + 'The validated tables are replaced: frames outside this range are no longer in them.'
+                        : 'Write IDENTITY_VAL, ROI_0_VAL and CONCATENATION_VAL of this experiment\'s database from the last integration? '
+                          + 'The validated tables are replaced: frames outside the range written are no longer in them.'
+                          + (planError ? `\n\n(Could not check which frames would be dropped: ${planError})` : ''));
+      } else if (parts.length) parts.push(lost ? 'OK to write anyway (the frames above are dropped), Cancel to keep the tables as they are.' : 'OK to write the validated tables anyway.');
+      if (parts.length && !window.confirm(parts.join('\n\n'))) return;
+      allow = allow || Boolean(conflicts);
+      allowDrop = allowDrop || Boolean(lost);
+    }
+    api.post('/api/annotate/integrate', { mode, ...range, range: onlyAnnotated ? 'annotated' : 'tracked',
+                                          allow_fragment_identity_conflicts: allow, allow_drop: allowDrop })
       .then((r) => { const job = unwrap(r.data); setIntegrating(job); return trackJob(job); })
       .then((job) => {
         setIntegrating(null);
@@ -2795,13 +2845,24 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         else if (res?.refused) {
           log('error', `${res.command}: nothing written, ${conflictsText(res.checks?.n_fragment_conflicts ?? '?')}\n${res.tail.slice(-15).join('\n')}`);
           if (window.confirm(`Nothing was written: ${conflictsText(res.checks?.n_fragment_conflicts ?? '?')} (listed under "After the last integration"). Write the validated tables anyway?`)) {
-            integrate('save', true);
+            integrate('save', true, allowDrop);
           }
         } else if (res?.tail) log(job.status === 'done' ? 'success' : 'error', `${res.command}\n${res.tail.slice(-15).join('\n')}`);
         fetchInfo();
       })
-      .catch((err) => { setIntegrating(null); log('error', `${mode === 'save' ? 'Write validated tables' : 'Integrate'}: ${errorOf(err)}`); });
-  }, [zt, onlyAnnotated, trackJob, log, fetchInfo, info?.checks]);
+      .catch((err) => {
+        setIntegrating(null);
+        // the server found frames that would be lost (the tables changed since the plan was read): ask again
+        const drop = err?.response?.status === 409 ? err.response.data?.drop : null;
+        if (mode === 'save' && drop?.lost) {
+          if (window.confirm(`${dropText(drop, zt0)}\n\nOK to write anyway (the frames above are dropped), Cancel to keep the tables as they are.`)) {
+            integrate('save', allow, true);
+          }
+          return;
+        }
+        log('error', `${mode === 'save' ? 'Write validated tables' : 'Integrate'}: ${errorOf(err)}`);
+      });
+  }, [zt, zt0, onlyAnnotated, trackJob, log, fetchInfo, info?.checks]);
 
   // the search for lasting swaps (after Write validated tables, or its button): followed in the console, then the info again
   const [lastingStarting, setLastingStarting] = useState(false);
@@ -2996,7 +3057,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
           </button>
         )}
         <button onClick={() => integrate('save')} disabled={!doneFrames || !!runningIntegration}
-                title="Run save-human-annotations: write the last integration into the database's _VAL tables">
+                title="Run save-human-annotations: replace the database's _VAL tables with the last integration of the ZT range (frames outside it are dropped; asked first when frames now in the tables would be lost)">
           Write validated tables…
         </button>
         </>)}

@@ -1104,7 +1104,10 @@ export default function HelpTab() {
             (nothing is written), e.g. when you notice a missing annotation.
             It writes the validated tables as feathers in <code>flyhostel/validation</code> without touching the database, and lists the annotated
             frames that still have problems above the legend. <b>Write validated tables…</b> then runs <code>save-human-annotations</code>,
-            which replaces the <code>_VAL</code> tables of the database.
+            which replaces the <code>_VAL</code> tables of the database with the last integration of the ZT range: frames outside the range
+            are dropped from them (a ZT 21–21.5 write on top of a ZT 12–24 one leaves only ZT 21–21.5). Before writing, the tab compares
+            the two: when frames now in the tables would be lost, the confirmation says how many frames and rows and which ZT / frame
+            span, and nothing is written unless you go on. To keep a whole night, integrate the whole night, then write.
           </p>
           <p>
             <b>Lasting swaps.</b> When <b>Write validated tables…</b> succeeds, the server searches the new validated tables for
