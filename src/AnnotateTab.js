@@ -172,6 +172,102 @@ const segmentKey = (f, fn, splits) => {
 };
 // segment keys of the boxes of frame fn
 const keysOf = (boxes, machine, fn, splits) => fragmentsOf(boxes, machine).map((f) => segmentKey(f, fn, splits));
+// The identity the integration (flyhostel's integrate-human-annotations) gives each tracked row of frame fn: the label of
+// the box holding it here (fragmentsOf, the boxes as they are now), else the label a person gave its fragment stretch in
+// another frame of the chunk (this session's first, `session`: segment key -> [[frame, label]]; then the saved frames',
+// the server's row.label: the last frame before, else the first after, as label_check's simulate), else idtrackerai's
+// local identity. -> [{label, how: 'box' | 'session' | 'saved' | 'tracking' | 'none', from: frame}] per row
+const nearestLabel = (list, fn) => {
+  const before = list.filter(([n]) => n < fn);
+  return before.length ? before[before.length - 1] : list.find(([n]) => n > fn) || null;
+};
+const rowIdentities = (boxes, machine, fn, splits, session) => {
+  const rows = machine || [];
+  const frags = fragmentsOf(boxes, rows);
+  const byFrag = new Map();
+  frags.forEach((f, i) => { if (f != null && /^\d+$/.test(boxes[i].label || '')) byFrag.set(f, boxes[i].label); });
+  return rows.map((m) => {
+    if (m.fragment != null && byFrag.has(m.fragment)) return { label: byFrag.get(m.fragment), how: 'box', from: fn };
+    const key = segmentKey(m.fragment, fn, splits);
+    const s = key != null && session ? nearestLabel((session.get(key) || []).filter(([n]) => n !== fn), fn) : null;
+    if (s) return { label: String(s[1]), how: 'session', from: s[0] };
+    if (m.label != null) return { label: String(m.label), how: 'saved', from: m.label_from };
+    return m.local_identity ? { label: String(m.local_identity), how: 'tracking', from: null } : { label: '', how: 'none', from: null };
+  });
+};
+
+// Limits of a box (L): which outlines the integration would match it with (flyhostel's match_boxes, label_check.exact_match:
+// the outline covering the largest share of the box, none on a tie, then the row inside it or within LIMIT_DISTANCE px).
+// The outlines are YOLO's squares (2 x YOLO_SQUARE around each row) when a row of the frame was made by YOLO, else the
+// blobs of the frame (/api/annotate/outlines).
+const YOLO_SQUARE = 25;
+const LIMIT_DISTANCE = 20;
+const squaresOf = (machine) => (machine || []).map((m) => [[m.x - YOLO_SQUARE, m.y - YOLO_SQUARE], [m.x + YOLO_SQUARE, m.y - YOLO_SQUARE],
+  [m.x + YOLO_SQUARE, m.y + YOLO_SQUARE], [m.x - YOLO_SQUARE, m.y + YOLO_SQUARE]]);
+const isYolo = (machine) => (machine || []).some((m) => m.modified === 1);
+const polyArea = (p) => {
+  let a = 0;
+  for (let i = 0; i < p.length; i++) { const [x0, y0] = p[i]; const [x1, y1] = p[(i + 1) % p.length]; a += x0 * y1 - x1 * y0; }
+  return Math.abs(a) / 2;
+};
+// the polygon cut to the box (Sutherland-Hodgman)
+const clipToBox = (poly, b) => {
+  let out = poly;
+  const edges = [[(p) => p[0] >= b.x0, (p, q) => [b.x0, p[1] + (q[1] - p[1]) * (b.x0 - p[0]) / (q[0] - p[0])]],
+    [(p) => p[0] <= b.x1, (p, q) => [b.x1, p[1] + (q[1] - p[1]) * (b.x1 - p[0]) / (q[0] - p[0])]],
+    [(p) => p[1] >= b.y0, (p, q) => [p[0] + (q[0] - p[0]) * (b.y0 - p[1]) / (q[1] - p[1]), b.y0]],
+    [(p) => p[1] <= b.y1, (p, q) => [p[0] + (q[0] - p[0]) * (b.y1 - p[1]) / (q[1] - p[1]), b.y1]]];
+  for (const [inside, cross] of edges) {
+    const input = out;
+    out = [];
+    for (let i = 0; i < input.length; i++) {
+      const p = input[i];
+      const q = input[(i + 1) % input.length];
+      if (inside(q)) { if (!inside(p)) out.push(cross(p, q)); out.push(q); } else if (inside(p)) out.push(cross(p, q));
+    }
+    if (!out.length) break;
+  }
+  return out;
+};
+// signed distance of a point to a polygon (> 0 inside), as cv2.pointPolygonTest(..., True)
+const polyDistance = (poly, x, y) => {
+  let inside = false;
+  let d = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    const dx = xj - xi, dy = yj - yi;
+    const t = Math.max(0, Math.min(1, ((x - xi) * dx + (y - yi) * dy) / (dx * dx + dy * dy || 1)));
+    d = Math.min(d, Math.hypot(x - xi - t * dx, y - yi - t * dy));
+  }
+  return inside ? d : -d;
+};
+// -> {covered: [{k, share, rows, other}], match: k or null, conflict: label of another fly the box takes, or null}.
+// ids: rowIdentities of the frame WITHOUT this box (what each blob is labelled with by the others)
+const limitsOf = (box, outlines, machine, ids) => {
+  const b = { x0: Math.min(box.x0, box.x1), x1: Math.max(box.x0, box.x1), y0: Math.min(box.y0, box.y1), y1: Math.max(box.y0, box.y1) };
+  const area = (b.x1 - b.x0) * (b.y1 - b.y0);
+  if (!(area > 0) || !outlines?.length) return { covered: [], match: null, conflict: null };
+  const rows = machine || [];
+  const label = /^\d+$/.test(box.label || '') ? box.label : null;
+  const covered = [];
+  outlines.forEach((poly, k) => {
+    const cut = clipToBox(poly, b);
+    const share = cut.length >= 3 ? polyArea(cut) / area : 0;
+    if (share <= 0) return;
+    // the rows of this outline: inside it, else within LIMIT_DISTANCE
+    const own = rows.map((m, j) => [polyDistance(poly, m.x, m.y), j]).filter(([d]) => d >= -LIMIT_DISTANCE).sort((p, q) => q[0] - p[0]).map(([, j]) => j);
+    // a person's label of another fly on it (idtrackerai's own identity is no conflict: it is what boxes correct)
+    const other = own.map((j) => ids?.[j]).find((id) => id && id.how !== 'tracking' && id.how !== 'none' && id.label !== label)?.label ?? null;
+    covered.push({ k, share, rows: own, other });
+  });
+  const best = Math.max(0, ...covered.map((c) => c.share));
+  const top = covered.filter((c) => Math.abs(c.share - best) < 1e-3);
+  const match = best > 0 && top.length === 1 && top[0].rows.length ? top[0].k : null;
+  const m = covered.find((c) => c.k === match);
+  return { covered, match, conflict: label && m?.other ? m.other : null, b };
+};
 // labels a person gave in a frame (segment key -> local identity): boxes with a local identity whose fragment had no
 // box, or a box with another label, before the change
 const assignedFragments = (before, after, machine, fn, splits) => {
@@ -396,7 +492,8 @@ const sameBoxes = (a, b) => JSON.stringify(geometry(a)) === JSON.stringify(geome
 const unsure = (b) => b.confidence === 'low' || b.confidence === 'medium';
 const fmtTime = (t) => (t ? new Date(t * 1000).toLocaleString() : '');
 
-function BoxCanvas({ image, stale, grey, width, height, boxes, fragments, regions, focus, machine, selected, setSelected, onDraft, onCommit, newLabel, showMachine, drawMode, onDrawn, onPointer, flash }) {
+function BoxCanvas({ image, stale, grey, width, height, boxes, fragments, regions, focus, machine, selected, setSelected, onDraft, onCommit, newLabel, showMachine, drawMode, onDrawn, onPointer, flash,
+  ids, idsWithout, showIds, showLimits, outlines }) {
   const canvasRef = useRef(null);
   const [view, setView] = useState({ zoom: 1, cx: null, cy: null });
   const drag = useRef(null);
@@ -454,17 +551,45 @@ function BoxCanvas({ image, stale, grey, width, height, boxes, fragments, region
     }
     ctx.drawImage(image, ix, iy, w * scale, h * scale);
 
-    if (showMachine) {
-      for (const m of machine || []) {
+    if (showMachine || showIds) {
+      // each tracked row in the colour of the fly the integration gives it (rowIdentities); with Identities (I) its number
+      // next to it, unless the box holding it says the same: solid = a person's label, outlined = idtrackerai's own
+      const placed = [];
+      ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      (machine || []).forEach((m, j) => {
+        const id = ids?.[j];
+        const lab = id ? id.label : (m.local_identity ? String(m.local_identity) : '');
         const [x, y] = toScreen(m.x, m.y);
-        ctx.fillStyle = labelColor(m.local_identity ? String(m.local_identity) : '');
+        ctx.fillStyle = labelColor(lab);
         ctx.strokeStyle = '#000';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(x, y, 3, 0, 2 * Math.PI);
+        ctx.arc(x, y, 3.5, 0, 2 * Math.PI);
         ctx.fill();
         ctx.stroke();
-      }
+        if (!showIds || !id || id.how === 'box' || !lab) return;
+        const text = lab;
+        const tw = ctx.measureText(text).width + 6;
+        let ty = y - 7;
+        const tx = x + 6;
+        // rows on one spot (two flies, one blob): their numbers one under the other
+        while (placed.some((r) => tx < r[0] + r[2] && tx + tw > r[0] && ty < r[1] + 14 && ty + 14 > r[1])) ty += 15;
+        placed.push([tx, ty, tw]);
+        if (id.how === 'tracking') {
+          ctx.fillStyle = '#000b';
+          ctx.fillRect(tx, ty, tw, 14);
+          ctx.strokeStyle = labelColor(lab);
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(tx + 0.5, ty + 0.5, tw - 1, 13);
+          ctx.fillStyle = labelColor(lab);
+        } else {
+          ctx.fillStyle = labelColor(lab);
+          ctx.fillRect(tx, ty, tw, 14);
+          ctx.fillStyle = '#000';
+        }
+        ctx.fillText(text, tx + 3, ty + 7.5);
+      });
     }
 
     // where to look: numbered dashed regions under the boxes
@@ -521,6 +646,53 @@ function BoxCanvas({ image, stale, grey, width, height, boxes, fragments, region
       }
     });
     const d = drag.current;
+    // limits (L): the outlines the box being drawn / the selected box covers; the one the integration would match it with
+    // thick; red when a person labelled it as another fly
+    const active = d?.kind === 'draw' && d.moved ? { box: { x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1, label: newLabel || '' }, i: -1 }
+      : selected != null && boxes[selected] && !isTag(boxes[selected].label) ? { box: boxes[selected], i: selected } : null;
+    if (showLimits && active && outlines) {
+      const lim = limitsOf(active.box, outlines, machine, active.i < 0 ? ids : idsWithout?.(active.i));
+      const own = labelColor(active.box.label);
+      for (const c of lim.covered) {
+        const poly = outlines[c.k];
+        const isMatch = c.k === lim.match;
+        ctx.beginPath();
+        poly.forEach(([px, py], n) => { const [sx, sy] = toScreen(px, py); if (n) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy); });
+        ctx.closePath();
+        const red = c.other != null;
+        ctx.setLineDash(isMatch ? [] : [4, 3]);
+        ctx.lineWidth = isMatch ? 3 : 1.5;
+        ctx.strokeStyle = red ? '#ff2d2d' : own;
+        if (red) { ctx.fillStyle = isMatch ? '#ff2d2d40' : '#ff2d2d1c'; ctx.fill(); }
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (red) {
+          // whose blob it is, at the outline
+          const [sx, sy] = toScreen(Math.max(...poly.map((p) => p[0])), Math.min(...poly.map((p) => p[1])));
+          const t = `${c.other}${isMatch ? ' ✕' : ''}`;
+          ctx.font = 'bold 11px system-ui, sans-serif';
+          ctx.textBaseline = 'middle';
+          const tw = ctx.measureText(t).width + 6;
+          ctx.fillStyle = '#ff2d2d';
+          ctx.fillRect(sx + 2, sy - 7, tw, 14);
+          ctx.fillStyle = '#fff';
+          ctx.fillText(t, sx + 5, sy + 0.5);
+        }
+      }
+      if (lim.b && /^\d+$/.test(active.box.label || '')) {
+        const note = lim.conflict != null ? `takes fly ${lim.conflict}'s blob` : lim.match == null ? (lim.covered.length > 1 ? 'no blob: tie' : 'no blob') : null;
+        if (note) {
+          const [bx, by] = toScreen(lim.b.x0, lim.b.y1);
+          ctx.font = 'bold 12px system-ui, sans-serif';
+          ctx.textBaseline = 'top';
+          const tw = ctx.measureText(note).width + 8;
+          ctx.fillStyle = lim.conflict != null ? '#ff2d2d' : '#000c';
+          ctx.fillRect(bx, by + 2, tw, 16);
+          ctx.fillStyle = lim.conflict != null ? '#fff' : '#ddd';
+          ctx.fillText(note, bx + 4, by + 4);
+        }
+      }
+    }
     if (d?.kind === 'draw' && d.moved) {
       const [x0, y0] = toScreen(d.x0, d.y0);
       const [x1, y1] = toScreen(d.x1, d.y1);
@@ -969,6 +1141,11 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   useEffect(() => { try { localStorage.setItem('fh-annotate-regions', showRegions ? '1' : '0'); localStorage.setItem('fh-annotate-zoom-problems', zoomProblems ? '1' : '0'); } catch { /* ignore */ } }, [showRegions, zoomProblems]);
   // label changes carried forward along each fly's idtrackerai fragment (as a CVAT track)
   const [carry, setCarry] = useState(() => { try { return localStorage.getItem('fh-annotate-carry') !== '0'; } catch { return true; } });
+  // I: the number of the fly each tracked dot is given by the integration; L: the blobs / YOLO squares a box being drawn or
+  // the selected box takes (both on by default: numbers only where no box says it, limits only for one box)
+  const [showIds, setShowIds] = useState(() => { try { return localStorage.getItem('fh-annotate-ids') !== '0'; } catch { return true; } });
+  const [showLimits, setShowLimits] = useState(() => { try { return localStorage.getItem('fh-annotate-limits') !== '0'; } catch { return true; } });
+  useEffect(() => { try { localStorage.setItem('fh-annotate-ids', showIds ? '1' : '0'); localStorage.setItem('fh-annotate-limits', showLimits ? '1' : '0'); } catch { /* ignore */ } }, [showIds, showLimits]);
   useEffect(() => { try { localStorage.setItem('fh-annotate-carry', carry ? '1' : '0'); } catch { /* ignore */ } }, [carry]);
   const edits = useRef(new Map());                  // fn -> {from, layers}: what is carried into it, not saved yet (editedBoxes)
   const [, setEditsVersion] = useState(0);
@@ -1553,6 +1730,35 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   }, [boxes, nAnimals]);
   const unassigned = boxes.filter((b) => !b.label).length;
   const fragments = useMemo(() => fragmentsOf(boxes, frame?.machine), [boxes, frame]);
+  // the identity of each tracked row (rowIdentities), with every box, and without box i (the limits of box i)
+  const idArgs = frame?.machine && frame.frame_number === current
+    ? [frame.machine, current, splitsOf(frame.chunk), fragLabels.current.get(frame.chunk)] : null;
+  const rowIds = useMemo(() => (idArgs ? rowIdentities(boxes, ...idArgs) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [boxes, frame, current]);
+  const idsWithout = useCallback((i) => (idArgs ? rowIdentities(boxes.filter((_, k) => k !== i), ...idArgs) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [boxes, frame, current]);
+  // the outlines the limits are drawn with: YOLO's squares from the rows, else the frame's blobs, asked for only when a box
+  // is selected or drawn (stepping asks the server nothing)
+  const outlineCache = useRef(new Map());           // fn -> outlines
+  const [outlineTick, setOutlineTick] = useState(0);
+  useEffect(() => { outlineCache.current.clear(); }, [currentExperiment]);
+  const yolo = isYolo(frame?.machine);
+  const wantOutlines = showLimits && current != null && frame?.frame_number === current && !yolo && (selected != null || !!drawMode);
+  useEffect(() => {
+    if (!wantOutlines || outlineCache.current.has(current)) return;
+    const fn = current;
+    outlineCache.current.set(fn, null);
+    api.get(`/api/annotate/outlines/${fn}`)
+      .then((r) => { outlineCache.current.set(fn, r.data.outlines || []); })
+      .catch(() => { outlineCache.current.set(fn, []); })
+      .finally(() => { if (outlineCache.current.size > 50) outlineCache.current.delete(outlineCache.current.keys().next().value); setOutlineTick((t) => t + 1); });
+  }, [wantOutlines, current]);
+  const outlines = useMemo(() => (!showLimits || frame?.frame_number !== current ? null
+    : yolo ? squaresOf(frame.machine) : outlineCache.current.get(current) || null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [showLimits, frame, current, yolo, outlineTick]);
   // regions found earlier on this frame and no longer (e.g. the missing fly got its box) stay, `resolved` (drawn in
   // another colour, listed after the open ones): P / C still work on them
   const pastRegions = useRef(new Map());            // fn -> regions seen on it in this session
@@ -2540,6 +2746,9 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       // Z: zoom to the next region to look at (the first one after a frame opens), Shift+Z: the whole frame
       else if (e.code === 'KeyZ') { if (e.shiftKey) k.focusRegion(null); else k.focusRegion(k.focus?.mode === 'force' ? k.focusIdx + 1 : k.focusIdx); }
       else if (e.key === 'u' || e.key === 'U') k.act('label', 'key', '');
+      // I: numbers of the tracked dots, L: limits of the box drawn / selected
+      else if (e.code === 'KeyI' && !e.shiftKey) setShowIds((v) => !v);
+      else if (e.code === 'KeyL' && !e.shiftKey) setShowLimits((v) => !v);
       // P: the frame before inside the region under the pointer, Shift+P: all of it
       else if (e.code === 'KeyP') k.act(e.shiftKey ? 'copyAll' : 'copyRegion', 'key');
       // C: the region under the pointer into the next N frames
@@ -2999,7 +3208,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
               <BoxCanvas image={image} stale={stale ?? (ready ? null : current)} grey={grey} width={stageW} height={stageH} boxes={stale != null ? NO_BOXES : boxes} fragments={fragments}
                          regions={showRegions && stale == null ? regions : null} focus={focus} machine={stale != null ? null : frame?.machine} selected={selected} setSelected={setSelected}
                          onDraft={onDraft} onCommit={onCommit} newLabel={newLabel} showMachine={showMachine}
-                         drawMode={drawMode} onDrawn={() => setDrawMode(null)} onPointer={(q) => { pointer.current = q; if (q) lastPointer.current = q; }} flash={flash} />
+                         drawMode={drawMode} onDrawn={() => setDrawMode(null)} onPointer={(q) => { pointer.current = q; if (q) lastPointer.current = q; }} flash={flash}
+                         ids={rowIds} idsWithout={idsWithout} showIds={showIds} showLimits={showLimits} outlines={outlines} />
             )}
             {current != null && (frame?.error || imageError?.fn === current) && (
               <div className="bx-failed" role="alert">
@@ -3029,6 +3239,10 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                 <button onClick={() => act('remove', 'button')} disabled={selected == null} title="Delete the selected box (Del)">
                   <i className="fa fa-trash" /></button>
                 <button onClick={() => undoLast()} title="Undo in this frame (Ctrl+Z)"><i className="fa fa-undo" /></button>
+                <button className={showIds ? 'btn-primary' : undefined} onClick={() => setShowIds((v) => !v)} data-action="annotate-ids-touch"
+                        title="Identities: the number of the fly each tracked dot is given (I)">ID</button>
+                <button className={showLimits ? 'btn-primary' : undefined} onClick={() => setShowLimits((v) => !v)} data-action="annotate-limits-touch"
+                        title="Limits: the blobs the selected box takes, red = another fly's (L)">⬚</button>
                 <button className="btn-primary" onClick={() => act('accept', 'button')} disabled={!frame || !!frame.error || duplicates.length > 0}
                         title="Save this frame and go to the next one (Enter)">Save ▶</button>
               </div>
@@ -3096,6 +3310,14 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             ))}
           </div>
           <div className="qc-pad bx-regions">
+            <div className="bx-regions-head bx-overlays">
+              <b>On the frame</b>
+              <span className="spacer" />
+              <label className="field" data-annotate-ids title="Identities (I): each tracked dot in the colour of the fly the integration gives it, with its number where no box says it: solid = a label a person gave its fragment (this frame's boxes, else the frame of the chunk saved last before / first after), outlined = idtrackerai's own local identity">
+              <input type="checkbox" checked={showIds} onChange={(e) => setShowIds(e.target.checked)} />Identities (I)</label>
+              <label className="field" data-annotate-limits title="Limits (L): the blobs (or YOLO's squares) the box being drawn or the selected box covers; thick = the one the integration matches it with, red = a person labelled it as another fly (the box would take that fly's fragment)">
+              <input type="checkbox" checked={showLimits} onChange={(e) => setShowLimits(e.target.checked)} />Limits (L)</label>
+            </div>
             <div className="bx-regions-head">
               <b>Where to look</b>
               <span className="spacer" />
@@ -3158,7 +3380,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             <span className="bx-help-touch">Touch: tap a box to select it, drag it to move, drag its edges / corners to resize, drag outside the boxes to pan, two fingers to zoom; New shape then drag draws a box; the bar under the frame labels, deletes, undoes and saves. </span>
             N / Shift+N then drag: new shape (this frame) / new track (kept in the next frames until H hides it) · drag inside a box: move · drag its edges or corners: resize · drag outside the boxes: pan · 1–9 or Shift+1–9: label (Shift+0: 10, Ctrl+Shift+1…9: 11…19
             {nAnimals > 9 ? '; or two digits quickly' : ''}) · U: no label · Del: delete · Tab: next box · Enter: save &amp; next · Ctrl+S: save all ·
-            ←/→ or D/F: frame · Shift+←/→ or Shift+D/F: scene · G / Shift+G: next / previous flagged frame · J: next uncertain frame of the scene (Continuity v2; saves nothing) · P: copy the frame before inside the dashed region under the pointer · Shift+P: copy the whole frame before · C: copy the region forward N frames · .: repeat · Z / Shift+Z: zoom to the next region to look at / whole frame · M: full screen · Ctrl+Z undo · wheel zoom · right/middle drag or Shift+drag: pan · double click: reset zoom · ?: hide this
+            ←/→ or D/F: frame · Shift+←/→ or Shift+D/F: scene · G / Shift+G: next / previous flagged frame · J: next uncertain frame of the scene (Continuity v2; saves nothing) · P: copy the frame before inside the dashed region under the pointer · Shift+P: copy the whole frame before · C: copy the region forward N frames · .: repeat · Z / Shift+Z: zoom to the next region to look at / whole frame · I: identities of the tracked dots · L: limits of the selected box (the blobs it takes) · M: full screen · Ctrl+Z undo · wheel zoom · right/middle drag or Shift+drag: pan · double click: reset zoom · ?: hide this
           </div>}
         </section>
       </div>
