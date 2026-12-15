@@ -16,6 +16,7 @@
 
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useElementSize } from './layout';
+import { makeZtClock } from './ztClock';
 
 // Okabe-Ito colours (colour-blind safe); each behavior also has its own row.
 export const BEHAVIOR_STYLE = {
@@ -92,7 +93,8 @@ export function prepareTrack(track) {
     runStart[i] = i > 0 && codes[i - 1] === c ? runStart[i - 1] : i;
   }
   for (let i = n - 1; i >= 0; i--) runEnd[i] = i < n - 1 && codes[i + 1] === codes[i] ? runEnd[i + 1] : i + 1;
-  return { ...track, n, codes, scores, counts, scoreSums, runStart, runEnd };
+  // clock: movie s ↔ ZT s (ztClock.js; null without ZT). Use it, never zt0 + t: that drifts with the recording's real framerate
+  return { ...track, n, codes, scores, counts, scoreSums, runStart, runEnd, clock: makeZtClock(track) };
 }
 
 // Start (s) of the previous / next run of behavior `b` lasting at least `minLength`
@@ -254,19 +256,22 @@ export default function EthogramTrack({
 
       // axis: ZT when known, else movie time
       const axisY = rows.length * ROW_H;
-      const offset = data.zt0 ?? 0;
+      const clock = data.clock;
+      const toAxis = clock ? clock.toZt : (t) => t;
+      const fromAxis = clock ? clock.toMovie : (v) => v;
       const step = TICK_STEPS.find((s) => s * pps >= 90) ?? 86400;
-      const first = Math.ceil((t0 + offset) / step) * step;
+      const first = Math.ceil(toAxis(t0) / step) * step;
+      const last = toAxis(t1);
       ctx.font = '11px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      for (let v = first; v <= t1 + offset; v += step) {
-        const x = (v - offset - t0) * pps;
+      for (let v = first; v <= last; v += step) {
+        const x = (fromAxis(v) - t0) * pps;
         ctx.fillStyle = border;
         ctx.fillRect(Math.round(x), 0, 1, axisY);
         ctx.fillStyle = subtext;
         ctx.fillRect(Math.round(x), axisY, 1, 4);
-        const label = `${data.zt0 != null ? 'ZT ' : ''}${formatClock(v, step < 60)}`;
+        const label = `${clock ? 'ZT ' : ''}${formatClock(v, step < 60)}`;
         const half = ctx.measureText(label).width / 2;
         ctx.fillText(label, Math.max(half, Math.min(width - half, x)), axisY + 6);
       }
@@ -717,7 +722,7 @@ export default function EthogramTrack({
     const c = data.codes[i];
     const s = data.runStart[i];
     const e = data.runEnd[i];
-    const zt = (t) => (data.zt0 != null ? `ZT ${formatClock(data.zt0 + t)}` : `${formatClock(t)} (movie)`);
+    const zt = (t) => (data.clock ? `ZT ${formatClock(data.clock.toZt(t))}` : `${formatClock(t)} (movie)`);
     tooltip = (
       <div
         className="eth-tooltip"
@@ -739,7 +744,7 @@ export default function EthogramTrack({
     const t = t0 + labelHover / pps;
     const run = (labelRuns || []).find(([a, b]) => t >= a && t < b);
     const video = (labelVideos || []).some(([a, b]) => t >= a && t < b);
-    const zt = (s) => (data.zt0 != null ? `ZT ${formatClock(data.zt0 + s)}` : `${formatClock(s)} (movie)`);
+    const zt = (s) => (data.clock ? `ZT ${formatClock(data.clock.toZt(s))}` : `${formatClock(s)} (movie)`);
     labelTooltip = (
       <div className="eth-tooltip" style={{ left: Math.min(labelHover + 14, Math.max(0, width - 250)), top: LABELS_H + 4 }}>
         {run ? (
@@ -786,7 +791,7 @@ export default function EthogramTrack({
     peTooltip = (
       <div className="eth-tooltip" style={{ left: Math.min(peHover + 14, Math.max(0, width - 260)), top: PE_H + 4 }} data-pe-tooltip>
         {burst && (
-          <div><b>PE burst {burst.id}</b><span className="eth-dim"> · {formatClock(burst.t0 + (data.zt0 ?? 0))} · {formatDuration(burst.t1 - burst.t0)}
+          <div><b>PE burst {burst.id}</b><span className="eth-dim"> · {formatClock(data.clock ? data.clock.toZt(burst.t0) : burst.t0)} · {formatDuration(burst.t1 - burst.t0)}
             {' '}· {burst.nPe} PE bout{burst.nPe === 1 ? '' : 's'} of {burst.n}</span></div>
         )}
         {bout ? (
@@ -823,7 +828,7 @@ export default function EthogramTrack({
           ref={setMainCanvas}
           style={{ width: '100%', height: mainH, display: 'block', cursor: dragRef.current?.moved ? 'grabbing' : 'crosshair', touchAction: 'none' }}
           role="img"
-          aria-label={`Ethogram from ${formatClock(Math.max(0, t0) + (data.zt0 ?? 0))} to ${formatClock(Math.min(data.n, t1) + (data.zt0 ?? 0))}: `
+          aria-label={`Ethogram from ${formatClock(data.clock ? data.clock.toZt(Math.max(0, t0)) : Math.max(0, t0))} to ${formatClock(data.clock ? data.clock.toZt(Math.min(data.n, t1)) : Math.min(data.n, t1))}: `
             + rows.map((b) => `${styleOf(data.behaviors[b]).label} ${Math.round(inView[b] * 100)}%`).join(', ')}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}

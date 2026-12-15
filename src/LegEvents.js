@@ -65,7 +65,8 @@ const touches = (e, kind) => {
 };
 
 // ── state of the fly's events: fetched, filtered, the open one, the switcher ──
-export function useLegEvents({ fly, active, zt0, panelAlways = false }) {
+// clock: movie time ↔ ZT of the fly's ethogram (ztClock.js makeZtClock), null outside the Ethograms tab
+export function useLegEvents({ fly, active, clock = null, panelAlways = false }) {
   const [data, setData] = useState(null);          // /api/legs/keypoints
   const [error, setError] = useState(null);
   const [show, setShow] = useStored('fh-ethogram-legs-show', true);
@@ -95,8 +96,8 @@ export function useLegEvents({ fly, active, zt0, panelAlways = false }) {
   useEffect(() => { if (active && fly) load(); }, [active, fly, load]);
 
   const all = useMemo(() => (data?.events || []).map((e) => ({
-    ...e, fly, key: legKey({ fly, start: e.start, end: e.end }), t: zt0 == null ? null : e.start - zt0,
-  })), [data, fly, zt0]);
+    ...e, fly, key: legKey({ fly, start: e.start, end: e.end }), t: clock ? clock.toMovie(e.start) : null,
+  })), [data, fly, clock]);
   const nScored = useMemo(() => all.filter((e) => e.scored).length, [all]);
   // the classified events (the classifier's population) unless there are none or every detector event is asked for
   const pop = population === 'all' || !nScored ? 'all' : 'scored';
@@ -121,19 +122,19 @@ export function useLegEvents({ fly, active, zt0, panelAlways = false }) {
   // the next / previous shown event: from the open one while its card is up, else from the cursor (movie s)
   const neighbour = useCallback((dir, cursorT) => {
     if (!shown.length) return null;
-    const atCursor = cursorT != null && zt0 != null ? cursorT + zt0 : null;
+    const atCursor = cursorT != null && clock ? clock.toZt(cursorT) : null;
     const ref = panel || atCursor == null ? (open ? open.start : atCursor) : atCursor;
     const eps = panel ? 1e-6 : 0.05;       // the movie may put the cursor a frame off the start it was sent to
     if (ref == null) return dir > 0 ? shown[0] : shown[shown.length - 1];
     if (dir > 0) return shown.find((e) => e.start > ref + eps) || null;
     for (let i = shown.length - 1; i >= 0; i--) if (shown[i].start < ref - eps) return shown[i];
     return null;
-  }, [shown, open, zt0, panel]);
+  }, [shown, open, clock, panel]);
   const openPos = open ? shown.findIndex((e) => e.key === open.key) : -1;
 
   // the confidence lanes EthogramTrack draws under the strip: one per call, its p and threshold (the file's, never hard-coded)
   const confLanes = useMemo(() => {
-    if (!show || !conf || zt0 == null || !pool.some((e) => e.scored)) return null;
+    if (!show || !conf || !clock || !pool.some((e) => e.scored)) return null;
     const first = (field) => {
       for (const e of pool) { const v = e.prediction?.[field]; if (v != null) return v; }
       return null;
@@ -141,18 +142,18 @@ export function useLegEvents({ fly, active, zt0, panelAlways = false }) {
     return CALLS.map((c) => ({
       ...c, threshold: first(c.threshold) ?? (c.id === 'partner' ? data?.partner_touch_threshold ?? null : null),
     }));
-  }, [show, conf, zt0, pool, data]);
+  }, [show, conf, clock, pool, data]);
 
   // what EthogramTrack draws
-  const keypoints = useMemo(() => (show && zt0 != null ? pool.map((e) => ({
-    key: e.key, t: e.t, end: e.end - zt0,
+  const keypoints = useMemo(() => (show && clock ? pool.map((e) => ({
+    key: e.key, t: e.t, end: clock.toMovie(e.end),
     rejection: e.prediction?.rejection_call ?? null,
     touch: e.prediction?.touch_call === 1, partner: e.prediction?.partner_touch_call === 1,
     reviewed: Boolean(e.review?.verdict), dim: !pass(e), scored: e.scored, event: e,
-  })) : null), [show, pool, pass, zt0]);
+  })) : null), [show, pool, pass, clock]);
 
   return {
-    data, error, reload: load, all, pool, shown, open, openPos, openKey, setOpenKey, neighbour, keypoints, eventAt, panel, zt0, confLanes,
+    data, error, reload: load, all, pool, shown, open, openPos, openKey, setOpenKey, neighbour, keypoints, eventAt, panel, clock, confLanes,
     card, setCard, conf, setConf, show, setShow, population: pop, setPopulation, nScored, onlyRejections, setOnlyRejections, onlyTouches, setOnlyTouches,
     touchKind, setTouchKind, speed, setSpeed, pad, setPad, loop, setLoop, autoplay, setAutoplay,
   };
@@ -162,11 +163,11 @@ export function useLegEvents({ fly, active, zt0, panelAlways = false }) {
 export function LegEventBar({ legs, cursorT, onOpen, active, inTab = false }) {
   const {
     data, error, all, pool, shown, open, neighbour, show, setShow, population, setPopulation, nScored, panel, eventAt,
-    card, setCard, conf, setConf, setOpenKey, zt0,
+    card, setCard, conf, setConf, setOpenKey, clock,
     onlyRejections, setOnlyRejections, onlyTouches, setOnlyTouches, touchKind, setTouchKind, autoplay, setAutoplay,
   } = legs;
   // where we are: the open event while its card is up, else the event at the cursor
-  const here = panel ? open : (cursorT != null && zt0 != null ? eventAt(cursorT + zt0) : null);
+  const here = panel ? open : (cursorT != null && clock ? eventAt(clock.toZt(cursorT)) : null);
   const herePos = here ? shown.findIndex((e) => e.key === here.key) : -1;
   // opening the card shows the event at the cursor, else the last one gone to
   const toggleCard = useCallback(() => {

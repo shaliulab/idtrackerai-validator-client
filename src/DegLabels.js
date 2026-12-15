@@ -287,7 +287,7 @@ export default function DegLabels({ fly, labels, onLabels, selection, onSelect, 
   if (!labels) return null;
 
   const framerate = Math.round(labels.framerate);
-  const zt = (s) => (track?.zt0 != null ? `ZT ${formatClock(track.zt0 + s)}` : `${formatClock(s)} (movie)`);
+  const zt = (s) => (track?.clock ? `ZT ${formatClock(track.clock.toZt(s))}` : `${formatClock(s)} (movie)`);
   const labelled = labels.runs.reduce((sum, [a, b]) => sum + b - a, 0);
   const project = labels.project.split('/').pop();
   const lastStyle = lastLabel ? styleOf(lastLabel.name) : null;

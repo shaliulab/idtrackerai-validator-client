@@ -18,7 +18,7 @@ const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const errorOf = (err) => err.response?.data?.error || err.message;
 
 // movie time (s) -> what the ethogram shows: "ZT hh:mm:ss" when ZT0 is known, else the movie clock
-const clockOf = (track, t) => (track?.zt0 != null ? `ZT ${formatClock(track.zt0 + t)}` : formatClock(t));
+const clockOf = (track, t) => (track?.clock ? `ZT ${formatClock(track.clock.toZt(t))}` : formatClock(t));
 
 const leftFor = (expires) => {
   const s = expires - Date.now() / 1000;

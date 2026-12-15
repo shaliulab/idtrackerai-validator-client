@@ -142,7 +142,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   }, [flies, fly]);
 
   const hasMovie = Boolean(properties?.has_movie);
-  const legs = useLegEvents({ fly, active, zt0: track?.zt0 ?? null });
+  const legs = useLegEvents({ fly, active, clock: track?.clock ?? null });
   const legOpen = legs.panel;                              // the event card is up (in place of the movie)
 
   const flyIndex = flies.findIndex((f) => f.fly === fly);
@@ -314,8 +314,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
     if (e.t != null) seek(e.t, { center: !(e.t >= viewRef.current[0] && e.t <= viewRef.current[1]) });
   }, [legs.setOpenKey, legs.card, legs.autoplay, seek]);   // eslint-disable-line react-hooks/exhaustive-deps
   const legCursor = useCallback((zt) => {
-    const zt0 = track?.zt0;
-    if (zt0 != null) seek(zt - zt0, { fromVideo: true });
+    if (track?.clock) seek(track.clock.toMovie(zt), { fromVideo: true });
   }, [track, seek]);
   // ✕ on the card: the card goes away (off until "Event card" is pressed again), back to the fly's movie
   const closeLegEvent = useCallback(() => { legs.setAutoplay(false); legs.setOpenKey(null); legs.setCard(false); },
@@ -582,7 +581,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   };
 
   const viewWidth = view[1] - view[0];
-  const cursorZT = track?.zt0 != null && cursorT != null ? track.zt0 + cursorT : null;
+  const cursorZT = track?.clock && cursorT != null ? track.clock.toZt(cursorT) : null;
 
   return (
     <div
@@ -755,7 +754,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
       {actionError && <div style={{ color: '#d62728', padding: '4px 0' }}>{actionError}</div>}
 
       {track && legs.show && legs.all.length > 0 && (
-        <LegIndicators event={legs.eventAt(cursorT != null && legs.zt0 != null ? cursorT + legs.zt0 : null)} />
+        <LegIndicators event={legs.eventAt(cursorT != null && legs.clock ? legs.clock.toZt(cursorT) : null)} />
       )}
 
       {legOpen && (
@@ -858,7 +857,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
               selection={selection}
               onSelect={setSelection}
               legEvents={legs.keypoints}
-              legOpen={legOpen ? legs.openKey : (legs.eventAt(cursorT != null && legs.zt0 != null ? cursorT + legs.zt0 : null)?.key ?? null)}
+              legOpen={legOpen ? legs.openKey : (legs.eventAt(cursorT != null && legs.clock ? legs.clock.toZt(cursorT) : null)?.key ?? null)}
               onLegEvent={openLegEvent}
               legConf={legs.confLanes}
               pe={pe}

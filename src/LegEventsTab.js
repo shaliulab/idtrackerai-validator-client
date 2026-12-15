@@ -63,7 +63,7 @@ export default function LegEventsTab({ active, experiment, onOpenFly }) {
     api.get(`/api/ethogram/${fly}/properties`).then(({ data }) => setProperties(unwrap(data))).catch(() => {});
   }, [fly]);
 
-  const legs = useLegEvents({ fly, active, zt0: null, panelAlways: true });
+  const legs = useLegEvents({ fly, active, clock: null, panelAlways: true });
   const { shown, open, setOpenKey, data } = legs;
   useEffect(() => { setPlayZt(null); }, [open?.key]);
 
