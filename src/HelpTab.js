@@ -282,7 +282,8 @@ export default function HelpTab() {
             </li>
             <li>
               <b>Before updating</b>, ask the people using the server to save their work. Jobs still running (a
-              pre-download being built, Prepare scenes, a swap check, an integration…) would be stopped: the app
+              pre-download being built, Prepare scenes, a swap check, an integration, a fetch, a send, clips being
+              encoded…) would be stopped: the app
               lists them and asks again before stopping them. On the lab server (a systemd service) this includes every
               program the server started that is still running: preprocess-sample, crops of arenas, the GPU queue's
               jobs, integrations…, since restarting the service stops them all. Better wait until they end.
@@ -299,7 +300,15 @@ export default function HelpTab() {
               and start the server again in a new window.
             </li>
             <li>
-              <b>Docker and plain pip installs</b> are not updated from the app: it shows the commands instead.
+              <b>Plain pip installs</b> (not a git checkout): <b>Install … with pip and restart</b> runs the command
+              shown under it (<code>python -m pip install --upgrade …</code> with the server's own python), then
+              restarts the server; the pip output is shown below the button. If pip fails or the new version does not
+              start, the previous version and the packages pip changed are put back.
+            </li>
+            <li>
+              <b>Docker installs</b> are not updated from the app: it shows the commands instead. Every command shown
+              has its own <b>Copy</b> button and can be pasted as it is; advice such as restarting the server is
+              written under the commands, never in them.
             </li>
           </ul>
           <UpdateCheck />

@@ -31,11 +31,16 @@ export const get_30seconds_back = shiftSeconds(-30);
 export const get_30seconds_forward = shiftSeconds(30);
 
 // Copy `text` to the clipboard. navigator.clipboard only exists on https or
-// localhost, so on the lab network fall back to a hidden textarea + execCommand.
+// localhost, so on the lab network fall back to a hidden textarea + execCommand;
+// also when it refuses (no permission, the document not focused).
 export async function copyText(text) {
   if (navigator.clipboard && window.isSecureContext) {
-    await navigator.clipboard.writeText(text);
-    return;
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch (e) {
+      // the textarea below
+    }
   }
   const area = document.createElement('textarea');
   area.value = text;

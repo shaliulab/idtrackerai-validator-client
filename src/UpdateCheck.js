@@ -7,6 +7,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import api from './api';
+import { copyText } from './utils';
 
 const KIND = {
   git: 'git checkout (updated in place)',
@@ -26,15 +27,36 @@ function when(iso) {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString();
 }
 
-function Commands({ lines }) {
-  if (!lines?.length) return null;
-  const text = lines.join('\n');
+// One block per command line, each with its own Copy button: exactly what to paste, nothing else in it.
+function Command({ line }) {
+  const [copied, setCopied] = useState(null);
+  const copy = async () => {
+    try {
+      await copyText(line);
+      setCopied('Copied');
+    } catch (e) {
+      setCopied('Select it and copy by hand');
+    }
+    setTimeout(() => setCopied(null), 2000);
+  };
   return (
-    <div className="upd-commands">
-      <pre>{text}</pre>
-      <button type="button" onClick={() => navigator.clipboard?.writeText(text)} title="Copy the commands">
-        <i className="fa fa-copy" /> Copy
+    <div className="upd-commands" data-update-command={line}>
+      <pre>{line}</pre>
+      <button type="button" onClick={copy} title="Copy this command" data-action="update-copy">
+        <i className="fa fa-copy" /> {copied || 'Copy'}
       </button>
+    </div>
+  );
+}
+
+function Commands({ lines, notes }) {
+  if (!lines?.length && !notes?.length) return null;
+  return (
+    <div className="upd-command-list">
+      {(lines || []).map((line) => <Command key={line} line={line} />)}
+      {notes?.length > 0 && (
+        <ul className="upd-notes-list">{notes.map((n) => <li key={n} data-update-note>{n}</li>)}</ul>
+      )}
     </div>
   );
 }
@@ -141,6 +163,7 @@ export default function UpdateCheck() {
     const survives = check?.busy?.survives || [];
     const lines = [
       `Update the server from ${check.current.version} to ${check.latest.version}?`,
+      ...(check.install?.kind === 'pip' ? ['', `It runs: ${check.commands?.[0] || 'pip install'}`] : []),
       '',
       'The server restarts: everyone using it loses the connection for a minute or two, and unsaved work in their browser may be lost (ask them to save first).',
       'If the new version does not start, the previous one is put back automatically.',
@@ -211,19 +234,35 @@ export default function UpdateCheck() {
                   <ul className="upd-blockers">{check.blockers.map((b) => <li key={b}>{b}</li>)}</ul>
                 )}
                 {check.can_apply ? (
-                  <div className="upd-row">
-                    <button type="button" className="primary" onClick={() => apply(false)} disabled={running}
-                      data-action="update-apply">
-                      <i className="fa fa-download" /> Update to {latest.version} and restart
-                    </button>
-                    {check.busy?.jobs?.length > 0 && (
-                      <span className="upd-warn">{check.busy.jobs.length} job(s) running: {check.busy.jobs.map((j) => j.title).join(', ')}</span>
+                  <>
+                    <div className="upd-row">
+                      <button type="button" className="primary" onClick={() => apply(false)} disabled={running}
+                        data-action="update-apply">
+                        <i className="fa fa-download" />{' '}
+                        {check.install?.kind === 'pip' ? `Install ${latest.version} with pip and restart`
+                          : `Update to ${latest.version} and restart`}
+                      </button>
+                      {check.busy?.jobs?.length > 0 && (
+                        <span className="upd-warn">{check.busy.jobs.length} job(s) running: {check.busy.jobs.map((j) => j.title).join(', ')}</span>
+                      )}
+                    </div>
+                    {check.install?.kind === 'pip' ? (
+                      <div className="upd-runs">
+                        <p>The button runs this command with the server's own python, then restarts the server; if the
+                          new version does not start, the previous one is put back:</p>
+                        <Commands lines={check.commands} />
+                      </div>
+                    ) : check.commands?.length > 0 && (
+                      <details className="upd-byhand">
+                        <summary>Or update it by hand</summary>
+                        <Commands lines={check.commands} notes={check.notes} />
+                      </details>
                     )}
-                  </div>
-                ) : check.commands?.length > 0 && (
+                  </>
+                ) : (check.commands?.length > 0 || check.notes?.length > 0) && (
                   <>
                     <p>Update it by hand:</p>
-                    <Commands lines={check.commands} />
+                    <Commands lines={check.commands} notes={check.notes} />
                   </>
                 )}
               </>

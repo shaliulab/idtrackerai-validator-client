@@ -396,7 +396,11 @@ input[type="checkbox"] { accent-color: var(--accent); }
   background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; margin: 6px 0;
 }
 .upd-commands { display: flex; align-items: flex-start; gap: 8px; }
-.upd-commands pre { flex: 1; min-width: 0; }
+.upd-commands pre { flex: 1; min-width: 0; margin: 0; }
+.upd-command-list { display: flex; flex-direction: column; gap: 6px; }
+.upd-notes-list { margin: 2px 0 0; color: var(--subtext); }
+.upd-byhand summary { cursor: pointer; color: var(--subtext); }
+.upd-runs p { margin: 6px 0; color: var(--subtext); }
 .upd-blockers { color: var(--danger); }
 .upd-steps { list-style: none; padding-left: 0 !important; margin: 0; }
 .upd-step-icon { display: inline-block; width: 18px; }
