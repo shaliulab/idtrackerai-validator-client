@@ -11,7 +11,9 @@
 //   everyone, solver proposals, scenes).
 // - A merge plan lists what comes in and the frames changed on both sides (conflicts), each kept from
 //   here or taken from there; "newest" picks by save time. Apply writes it.
-// - Experiments on Drive: every published experiment, Download (into $FLYHOSTEL_VIDEOS) / Open.
+// - Experiments on Drive: every published experiment, Download (into $FLYHOSTEL_VIDEOS) / Open, and the problems
+//   (flagged frames) the publisher sent to fix, or none. An experiment Drive did not answer for is a row of its own
+//   with the error and Retry (`/api/exchange/experiment`): it never hides the others.
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import api from './api';
@@ -224,7 +226,7 @@ function MergePlan({ plan, onApply, onCancel, onOpenFrame, applying }) {
   );
 }
 
-function LoadedExperiment({ status, entry, currentExperiment, onChanged, onOpenFrame, onAnnotationsChanged }) {
+function LoadedExperiment({ status, entry, currentExperiment, onChanged, onOpenFrame, onAnnotationsChanged, onRetry, retrying }) {
   const { log, trackJob } = useConsole();
   const [local, setLocal] = useState(null);
   const [whole, setWhole] = useStoredFlag('fh-exchange-whole', false);
@@ -308,6 +310,13 @@ function LoadedExperiment({ status, entry, currentExperiment, onChanged, onOpenF
         {local?.annotations && <span className="ov-count">{local.annotations.frames} annotated frame{local.annotations.frames === 1 ? '' : 's'} here</span>}
       </header>
       <div className="card-body xc-body">
+        {entry?.error && (
+          <div className="xc-line xc-row-error" data-xc-loaded-error={entry.error_kind || 'other'}>
+            <i className="fa fa-exclamation-triangle" /> Drive did not give this experiment's manifest: {entry.error}.
+            {' '}Check for updates reads it again by itself.{' '}
+            <button className="xc-link" disabled={retrying} onClick={() => onRetry?.(entry.experiment)}>{retrying ? 'Retrying…' : 'Retry now'}</button>
+          </div>
+        )}
         {role !== 'annotator' && (
           <>
             <div className="toolbar">
@@ -392,6 +401,7 @@ function LoadedExperiment({ status, entry, currentExperiment, onChanged, onOpenF
                 ? ` Problems of the publisher's integration (sent ${ago(local.problems_seen.sent_at)}): ${local.problems_seen.seen} of ${local.problems_seen.items} looked at, listed in the Annotate tab.`
                 : ''}
               {manifest?.problems && manifest.problems.sent_at !== local?.problems_seen?.sent_at && <b> A new list of problems was sent: Check for updates.</b>}
+              {manifest && !manifest.problems && !local?.problems_seen && <span data-xc-no-problems> No problems (flagged frames) sent by the publisher for this experiment.</span>}
             </div>
             <div className="toolbar">
               <button className="solid" disabled={!connected || !!busy || !status?.annotator_effective}
@@ -443,6 +453,19 @@ export default function DriveExchangeTab({ active, currentExperiment, onOpenExpe
   }, [active, visited, refreshAll]);
 
   const entries = useMemo(() => listing?.experiments || [], [listing]);
+  const failed = entries.filter((e) => e.error);
+  const [retrying, setRetrying] = useState({});
+  const retry = useCallback((name) => {
+    setRetrying((m) => ({ ...m, [name]: true }));
+    return api.get('/api/exchange/experiment', { params: { experiment: name } })
+      .then((r) => {
+        const entry = unwrap(r.data);
+        setListing((l) => ({ ...(l || {}), experiments: (l?.experiments || []).map((e) => (e.experiment === name ? entry : e)) }));
+        if (entry.error) log('warning', `Drive exchange: ${name} still not read: ${entry.error}`);
+      })
+      .catch((err) => log('error', `Drive exchange: ${errorOf(err)}`))
+      .finally(() => setRetrying((m) => ({ ...m, [name]: false })));
+  }, [log]);
   const loadedEntry = entries.find((e) => e.experiment === flat(currentExperiment));
 
   const download = (e) => {
@@ -463,6 +486,7 @@ export default function DriveExchangeTab({ active, currentExperiment, onOpenExpe
       <DriveSettings status={status} onSaved={refreshAll} />
       {currentExperiment
         ? <LoadedExperiment status={status} entry={loadedEntry} currentExperiment={currentExperiment}
+                            onRetry={retry} retrying={!!retrying[loadedEntry?.experiment]}
                             onChanged={() => fetchListing(true)} onOpenFrame={onOpenFrame}
                             onAnnotationsChanged={onAnnotationsChanged} />
         : <section className="card"><div className="card-body">Load an experiment to publish it, or download one below.</div></section>}
@@ -471,6 +495,9 @@ export default function DriveExchangeTab({ active, currentExperiment, onOpenExpe
           <i className="fa fa-cloud" />
           <span>Experiments on Drive</span>
           {listing?.at && <span className="ov-count">{entries.length} · listed {ago(listing.at)}</span>}
+          {failed.length > 0 && <span className="ov-badge xc-badge-bad" data-xc-failed={failed.length}
+                                      title={failed.map((e) => `${e.experiment}: ${e.error}`).join('\n')}>
+            {failed.length} not read</span>}
           <span className="spacer" style={{ flex: 1 }} />
           <button onClick={() => fetchListing(true)} disabled={listingBusy || !status?.reachable}>
             <i className={`fa ${listingBusy ? 'fa-spinner fa-spin' : 'fa-refresh'}`} style={{ marginRight: 6 }} />List again
@@ -482,22 +509,44 @@ export default function DriveExchangeTab({ active, currentExperiment, onOpenExpe
           <div className="ov-scroll">
             <table className="pe-table ov-table">
               <thead>
-                <tr><th>Experiment</th><th>Kind</th><th>Size</th><th>Published</th><th>By</th><th>Annotated</th><th>Annotators</th><th>Here</th><th /></tr>
+                <tr><th>Experiment</th><th>Kind</th><th>Size</th><th>Published</th><th>By</th><th>Annotated</th><th title="Problems (flagged frames) the publisher sent to fix: Send problems to annotators in the Annotate tab">Problems</th><th>Annotators</th><th>Here</th><th /></tr>
               </thead>
               <tbody>
                 {entries.map((e) => {
                   const m = e.manifest;
                   const loaded = e.experiment === flat(currentExperiment);
+                  if (e.error) {
+                    return (
+                      <tr key={e.experiment} data-xc-row={e.experiment} data-xc-error={e.error_kind || 'other'}>
+                        <td className="mono">{e.experiment}{loaded && <span className="ov-badge ov-badge-loaded">loaded</span>}</td>
+                        <td colSpan={8} className="xc-row-error">
+                          <i className="fa fa-exclamation-triangle" /> Not read: {e.error}{e.error_hint ? ` (${e.error_hint})` : ''}
+                        </td>
+                        <td>
+                          <button disabled={!!retrying[e.experiment]} onClick={() => retry(e.experiment)} data-action="xc-retry"
+                                  title="Read this experiment's manifest on Drive again">
+                            <i className={`fa ${retrying[e.experiment] ? 'fa-spinner fa-spin' : 'fa-refresh'}`} style={{ marginRight: 6 }} />Retry
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  }
+                  const problems = m?.problems;
                   return (
-                    <tr key={e.experiment}>
+                    <tr key={e.experiment} data-xc-row={e.experiment}>
                       <td className="mono">{e.experiment}{loaded && <span className="ov-badge ov-badge-loaded">loaded</span>}</td>
                       <td>{m ? m.kind : <span title="No manifest: being published, or the publish failed">incomplete</span>}</td>
                       <td>{m ? formatBytes(m.bytes) : ''}</td>
                       <td title={m ? when(m.published_at) : ''}>{m ? ago(m.published_at) : ''}</td>
                       <td>{m?.publisher}</td>
                       <td>{m?.annotated_frames ?? ''}</td>
+                      <td data-xc-problems-n={m ? (problems ? problems.n_items : 'none') : ''}
+                          title={problems ? `sent ${when(problems.sent_at)} by ${problems.sent_by || 'the publisher'}` : (m ? 'The publisher has not sent problems to fix for this experiment' : '')}>
+                        {m ? (problems ? `${problems.n_items} to fix` : <span className="xc-line">none sent</span>) : ''}
+                      </td>
                       <td title={e.annotators.map((a) => `${a.name}: ${a.frames} frames, uploaded ${when(a.uploaded_at)}`).join('\n')}>
                         {e.annotators.map((a) => a.name).join(', ')}
+                        {e.annotators_error && <span className="xc-warn" title={e.annotators_error}> (not read)</span>}
                       </td>
                       <td>{e.local.exists ? <RoleBadge exchange={e.local.exchange} /> : ''}</td>
                       <td>

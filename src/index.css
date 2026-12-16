@@ -1214,6 +1214,7 @@ button[data-action=next-uncertain] { white-space: nowrap; }
 .xc-plan { border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
 .xc-plan > .toolbar { padding: 0; }
 .xc-warn { color: var(--danger); }
+.xc-row-error { color: var(--danger); overflow-wrap: anywhere; }
 .xc-conflicts { max-height: 320px; }
 .xc-choice { display: flex; gap: 6px; align-items: flex-start; cursor: pointer; }
 

@@ -1198,6 +1198,9 @@ export default function HelpTab() {
             <b>Annotator</b>: under <b>Experiments on Drive</b>, <b>Download</b> an experiment (it goes into your videos folder),
             <b> Open</b> it and annotate in the Annotate tab. <b>Upload my annotations</b> sends your copy to the shared folder;
             <b> Check for updates</b> brings in the publisher's latest snapshot (other people's merged work, new proposals, scenes).
+            The <i>Problems</i> column says how many problems (flagged frames) the publisher sent to fix, or <i>none sent</i>.
+            An experiment Drive does not answer for (a slow network) is listed with the error and a <b>Retry</b> button; the
+            others are listed as usual.
           </p>
           <p>
             A check lists the frames it would take, and the frames saved differently on both sides since you last
