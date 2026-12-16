@@ -334,6 +334,11 @@ function LoadedExperiment({ status, entry, currentExperiment, onChanged, onOpenF
             {manifest && (
               <div className="xc-line">
                 On Drive since {when(manifest.first_published_at)}, last published {ago(manifest.published_at)} by {manifest.publisher} ({manifest.kind}, {formatBytes(manifest.bytes)}).
+                {' '}<span data-xc-problems={manifest.problems?.sent_at ?? ''}>
+                  {manifest.problems
+                    ? `Problems of the integration of ${when(manifest.problems.integrated_at)} sent ${ago(manifest.problems.sent_at)}: ${manifest.problems.n_items} to fix.`
+                    : 'No problems of an integration sent (Annotate tab: Send problems to annotators).'}
+                </span>
               </div>
             )}
             {manifest && (
@@ -343,7 +348,7 @@ function LoadedExperiment({ status, entry, currentExperiment, onChanged, onOpenF
                   ? <div className="xc-line">Nobody has uploaded annotations yet.</div>
                   : (
                     <table className="pe-table ov-table">
-                      <thead><tr><th>Name</th><th>Uploaded</th><th>Frames</th><th>Their own</th><th>Last import</th><th /></tr></thead>
+                      <thead><tr><th>Name</th><th>Uploaded</th><th>Frames</th><th>Their own</th><th title="Of the problems sent (Send problems to annotators), how many they marked as looked at, in the copy they uploaded">Problems looked at</th><th>Last import</th><th /></tr></thead>
                       <tbody>
                         {annotators.map((a) => {
                           const last = imported[a.name];
@@ -354,6 +359,9 @@ function LoadedExperiment({ status, entry, currentExperiment, onChanged, onOpenF
                               <td title={when(a.uploaded_at)}>{ago(a.uploaded_at)}</td>
                               <td>{a.frames ?? ''}</td>
                               <td>{a.own_frames ?? ''}</td>
+                              <td title={a.problems ? `of the list sent ${when(a.problems.sent_at)}${manifest.problems && a.problems.sent_at !== manifest.problems.sent_at ? ' (an older list)' : ''}` : 'no list sent to this copy'}>
+                                {a.problems ? `${a.problems.seen} of ${a.problems.items}${manifest.problems && a.problems.sent_at !== manifest.problems.sent_at ? ' (older list)' : ''}` : '–'}
+                              </td>
                               <td title={last ? when(last.at) : ''}>{last ? `${ago(last.at)} (${last.taken + last.conflicts_remote} taken)` : 'never'}</td>
                               <td>
                                 <button className={fresh ? 'solid' : undefined} disabled={!connected || !!busy}
@@ -380,6 +388,10 @@ function LoadedExperiment({ status, entry, currentExperiment, onChanged, onOpenF
               {local?.bundle ? ` as a minimal bundle (${local.bundle.n_scenes} scenes, ${local.bundle.frames} frames: other frames are blank)` : ''}.
               {exchange.uploaded_at ? ` Your annotations were last uploaded ${ago(exchange.uploaded_at)}.` : ' Your annotations have not been uploaded yet.'}
               {manifest && manifest.published_at > (exchange.published_at || 0) && <b> The publisher has published updates.</b>}
+              {local?.problems_seen
+                ? ` Problems of the publisher's integration (sent ${ago(local.problems_seen.sent_at)}): ${local.problems_seen.seen} of ${local.problems_seen.items} looked at, listed in the Annotate tab.`
+                : ''}
+              {manifest?.problems && manifest.problems.sent_at !== local?.problems_seen?.sent_at && <b> A new list of problems was sent: Check for updates.</b>}
             </div>
             <div className="toolbar">
               <button className="solid" disabled={!connected || !!busy || !status?.annotator_effective}

@@ -1207,6 +1207,18 @@ export default function HelpTab() {
             publisher is recognised and never shows up as a conflict.
           </p>
           <p>
+            <b>Problems of an integration</b>: annotators cannot integrate (a minimal bundle has too little of the experiment, a whole
+            copy needs flyhostel's environment), so the publisher does it. After importing their work, the publisher integrates in
+            the Annotate tab and presses <b>Send problems to annotators</b> under <i>After the last integration</i>: the frames still
+            with problems, the fragments with more than one identity, the frames missing flies and the lasting swaps go to Drive with
+            the experiment (a minimal bundle is built again to hold those frames too, with a few frames around them). The annotator's{' '}
+            <b>Check for updates</b> brings them: their Annotate tab lists them in the same panel, marked <i>From the publisher's
+            integration</i> with its time; a row opens its frame. Fix it, tick <i>looked at</i> (kept on your computer only; the
+            publisher sees how many in the Annotators table after your upload), then <b>Upload my annotations</b>. The publisher
+            imports, integrates again and sends the new list, which replaces the old one (and its ticks), until it says
+            <i> nothing left to fix</i>.
+          </p>
+          <p>
             Annotators can run this app without flyhostel and idtrackerai (<code>pip install ".[annotator]"</code>): then the
             tabs that need them are grayed out, and new boxes start around the tracked centroids instead of the segmented blobs.
           </p>

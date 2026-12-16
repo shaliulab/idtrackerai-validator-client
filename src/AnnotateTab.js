@@ -934,7 +934,21 @@ const dropText = (plan, zt0) => {
   return lines.join('\n');
 };
 const conflictsText = (n) => `${n} fragment${n === 1 ? '' : 's'} with more than one identity`;
-function IntegrationChecks({ checks, current, go }) {
+// On an annotator's copy (Drive exchange) the panel lists the problems its publisher sent (server
+// exchange_problems.py, `problems_from`): each row can be marked as looked at (`seen`: key -> {at, by}).
+// `seen` undefined: the integration is this server's own, no marks.
+function SeenCell({ seen, k, onSeen }) {
+  if (!seen) return null;
+  const mark = seen[k];
+  return (
+    <td className="bx-seen" onClick={(e) => e.stopPropagation()}
+        title={mark ? `Looked at ${fmtTime(mark.at)}${mark.by ? ` by ${mark.by}` : ''}: untick to look again` : 'Tick once you have looked at it (and fixed it)'}>
+      <label><input type="checkbox" checked={!!mark} data-seen={k} onChange={(e) => onSeen(k, e.target.checked)} /> looked at</label>
+    </td>
+  );
+}
+const seenClass = (seen, k, selected) => [selected ? 'pose-selected' : '', seen?.[k] ? 'bx-seen-row' : ''].filter(Boolean).join(' ') || undefined;
+function IntegrationChecks({ checks, current, go, seen, onSeen }) {
   if (!checks) return null;
   const conflicts = checks.fragment_conflicts || [];
   const missing = checks.missing_stretches || [];
@@ -942,7 +956,8 @@ function IntegrationChecks({ checks, current, go }) {
   return (
     <div className="bx-checks" data-checks={checks.ok ? 'ok' : 'conflicts'}>
       <div className={checks.ok ? 'bx-check-ok' : 'bx-check-error'} data-check="fragments">
-        {checks.ok ? '✓ One identity per fragment' : `✗ One identity per fragment: ${checks.n_fragment_conflicts} failing, Write validated tables refuses them`}
+        {checks.ok ? '✓ One identity per fragment'
+          : `✗ One identity per fragment: ${checks.n_fragment_conflicts} failing, ${seen ? "the publisher's Write validated tables refuses them" : 'Write validated tables refuses them'}`}
       </div>
       {conflicts.length > 0 && (
         <div className="ov-scroll bx-problems-list">
@@ -954,13 +969,14 @@ function IntegrationChecks({ checks, current, go }) {
                 const first = Math.min(...others.map((i) => i.first_frame));
                 return (
                   <tr key={`${c.chunk}-${c.fragment}`} data-conflict={`${c.chunk}-${c.fragment}`}
-                      className={first === current ? 'pose-selected' : undefined} onClick={() => go(first)}
+                      className={seenClass(seen, `conflict:${c.chunk}:${c.fragment}`, first === current)} onClick={() => go(first)}
                       title={`Chunk ${c.chunk}, fragment ${c.fragment}: local identity ${majority?.local_identity} in ${majority?.rows} frames; open the first frame of the others`}>
                     <td className="qc-num">{first.toLocaleString()}</td>
                     <td className="qc-muted bx-reason">
                       chunk {c.chunk} fragment {c.fragment}: lid {majority?.local_identity} ({majority?.rows}) +{' '}
                       {others.map((i) => `lid ${i.local_identity} (${i.rows} fr${i.first_frame === i.last_frame ? '' : `, ${i.first_frame}–${i.last_frame}`})`).join(', ')}
                     </td>
+                    <SeenCell seen={seen} k={`conflict:${c.chunk}:${c.fragment}`} onSeen={onSeen} />
                   </tr>
                 );
               })}
@@ -980,11 +996,12 @@ function IntegrationChecks({ checks, current, go }) {
             <tbody>
               {missing.map((m) => (
                 <tr key={m.first_frame} data-missing={m.first_frame}
-                    className={m.first_frame === current ? 'pose-selected' : undefined} onClick={() => go(m.first_frame)}>
+                    className={seenClass(seen, `missing:${m.first_frame}`, m.first_frame === current)} onClick={() => go(m.first_frame)}>
                   <td className="qc-num">{m.first_frame.toLocaleString()}</td>
                   <td className="qc-muted bx-reason">
                     {m.frames} fr{m.zt_start != null ? ` · ZT ${fmtZtShort(m.zt_start)}` : ''} · missing {m.missing || '?'} (as few as {m.min_flies})
                   </td>
+                  <SeenCell seen={seen} k={`missing:${m.first_frame}`} onSeen={onSeen} />
                 </tr>
               ))}
             </tbody>
@@ -1000,7 +1017,7 @@ function IntegrationChecks({ checks, current, go }) {
 // `lasting_swaps`): run after Write validated tables, or by its button. Its suspects are a Review clips set.
 const fmtLasts = (s) => (s >= 3600 ? `${(s / 3600).toFixed(1)} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
 const GROUP_TEXT = { likely: 'likely', possible: 'possible', unlikely: 'unlikely' };
-function LastingSwaps({ state, current, go, zt0, onSearch, starting, onOpenReview }) {
+function LastingSwaps({ state, current, go, zt0, onSearch, starting, onOpenReview, seen, onSeen }) {
   if (!state) return null;
   const r = state.result;
   const job = state.job;
@@ -1026,7 +1043,7 @@ function LastingSwaps({ state, current, go, zt0, onSearch, starting, onOpenRevie
           Searched {fmtTime(r.searched_at)}{r.why && r.why !== 'asked' ? ` (${r.why})` : ''}: {r.hours} h of tables in {Math.round(r.seconds)} s
           {r.n_doubles ? ` · ${r.n_doubles} double identit${r.n_doubles === 1 ? 'y' : 'ies'} ≥ 2 s` : ''}
           {r.brief ? ` · ${r.brief} brief exchange${r.brief === 1 ? '' : 's'} undone` : ''}
-          {state.outdated && <span className="bx-check-warn"> · {state.outdated}: search again</span>}
+          {state.outdated && <span className="bx-check-warn"> · {state.outdated}{state.from_publisher ? ' (at the publisher)' : ': search again'}</span>}
         </div>
       )}
       {suspects.length > 0 && (
@@ -1035,7 +1052,7 @@ function LastingSwaps({ state, current, go, zt0, onSearch, starting, onOpenRevie
             <tbody>
               {suspects.map((x) => (
                 <tr key={x.id} data-lasting-row={x.id} data-lasting-group={x.group}
-                    className={x.frame === current ? 'pose-selected' : undefined} onClick={() => go(x.frame)}
+                    className={seenClass(seen, `lasting:${x.id}`, x.frame === current)} onClick={() => go(x.frame)}
                     title={`Identities ${x.flies.join(', ')} seem to change flies at frame ${x.frame} (jump ${x.jump_px} px, ${x.to_place_px} px from the other's place); `
                       + `${x.ends === 'end of table' ? 'to the end of the table' : `exchanged back at frame ${x.end}`}. Score ${x.score}. Open the frame`}>
                   <td className="qc-num">{x.frame.toLocaleString()}</td>
@@ -1044,13 +1061,14 @@ function LastingSwaps({ state, current, go, zt0, onSearch, starting, onOpenRevie
                     {' '}· flies {x.flies.join(' ↔ ')} · {zt(x.clock) != null ? `ZT ${zt(x.clock)}–${zt(x.clock_end) ?? '?'}` : `frames ${x.frame.toLocaleString()}–${x.end.toLocaleString()}`}
                     {' '}· {fmtLasts(x.lasts_s)}{x.ends === 'end of table' ? ' (to the end)' : ''} · score {x.score.toFixed(2)}
                   </td>
+                  <SeenCell seen={seen} k={`lasting:${x.id}`} onSeen={onSeen} />
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      <div className="bx-lasting-actions">
+      {!state.from_publisher && <div className="bx-lasting-actions">
         <button onClick={onSearch} disabled={searching || !state.validated} data-action="lasting-search"
                 title="Search the validated tables (ROI_0_VAL, IDENTITY_VAL) for identities that change flies and stay so. Read only; minutes for a 12X">
           {searching ? 'Searching…' : r ? 'Search again for lasting swaps' : 'Search for lasting swaps'}
@@ -1061,7 +1079,7 @@ function LastingSwaps({ state, current, go, zt0, onSearch, starting, onOpenRevie
             Review {suspects.length} in Review clips
           </button>
         )}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -2879,6 +2897,38 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       fetchInfo();
     });
   }, [lastingJob, trackJob, log, fetchInfo]);
+  // Drive exchange: the publisher sends the problems of its last integration to the annotators; an annotator marks
+  // the publisher's rows as looked at
+  const [sendingProblems, setSendingProblems] = useState(false);
+  const sendProblems = useCallback(() => {
+    const n = (info?.problems?.frames?.length ?? 0) + (info?.checks?.n_fragment_conflicts ?? 0) + (info?.checks?.n_missing_stretches ?? 0)
+      + (info?.lasting_swaps?.result?.suspects?.length ?? 0);
+    const minimal = info?.exchange?.kind === 'minimal';
+    if (!window.confirm(`Send the problems of the last integration (${n} row${n === 1 ? '' : 's'}) to the annotators of ${info?.experiment} on Drive? `
+      + 'They replace the list sent before. '
+      + (minimal ? 'The minimal bundle is built again with the frames of the problems and sent (only the clips that change).'
+        : 'They come with the next pull of each annotator.'))) return;
+    setSendingProblems(true);
+    api.post('/api/exchange/send_problems', { experiment: info?.experiment })
+      .then((r) => trackJob(r.data.job))
+      .then(() => { log('info', `Problems of ${info?.experiment} sent to the annotators`); return fetchInfo(); })
+      .catch((err) => log('error', `Send problems: ${errorOf(err)}`))
+      .finally(() => setSendingProblems(false));
+  }, [info, trackJob, log, fetchInfo]);
+  const [seenLocal, setSeenLocal] = useState(null);
+  useEffect(() => { setSeenLocal(null); }, [info?.problems_from?.sent_at, info?.problems_from?.seen]);
+  const problemsSeen = info?.problems_from ? (seenLocal ?? info.problems_from.seen ?? {}) : undefined;
+  const markSeen = useCallback((key, on) => {
+    setSeenLocal((prev) => {
+      const next = { ...(prev ?? info?.problems_from?.seen ?? {}) };
+      if (on) next[key] = { at: Date.now() / 1000 }; else delete next[key];
+      return next;
+    });
+    api.post('/api/exchange/problems_seen', { experiment: info?.experiment, key, seen: on })
+      .then((r) => setSeenLocal(r.data.seen))
+      .catch((err) => log('error', `Mark as looked at: ${errorOf(err)}`));
+  }, [info?.experiment, info?.problems_from?.seen, log]);
+
   const searchLasting = useCallback(() => {
     setLastingStarting(true);
     api.post('/api/annotate/lasting_swaps', { experiment: info?.experiment })
@@ -3122,28 +3172,60 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
           {(info?.problems || info?.checks || info?.lasting_swaps?.validated || info?.lasting_swaps?.result) && (
             <details className="bx-problems" data-panel="last-integration"
                      open={(info.problems?.frames.length ?? 0) > 0 || (!!info.checks && (!info.checks.ok || info.checks.n_missing_stretches > 0))
-                           || (info.lasting_swaps?.result?.suspects?.length ?? 0) > 0 || !!info.lasting_swaps?.job || lastingStarting}>
+                           || (info.lasting_swaps?.result?.suspects?.length ?? 0) > 0 || !!info.lasting_swaps?.job || lastingStarting
+                           || (info.problems_from?.n_items ?? 0) > 0}>
               <summary>
-                {info.problems || info.checks
+                {info.problems_from
+                  ? <span data-problems-from={info.problems_from.sent_at}>
+                      {`From the publisher's integration${info.problems_from.publisher || info.problems_from.sent_by ? ` (${info.problems_from.sent_by || info.problems_from.publisher})` : ''}`
+                        + ` at ${fmtTime(info.problems_from.integrated_at)}, sent ${fmtTime(info.problems_from.sent_at)}`
+                        + (info.problems_from.n_items ? ` · ${Object.keys(problemsSeen || {}).length} of ${info.problems_from.n_items} looked at:` : ':')}
+                    </span>
+                  : info.problems || info.checks
                   ? `After the last integration (${fmtTime(Math.max(info.problems?.mtime ?? 0, info.checks?.mtime ?? 0))}):`
                   : 'Validated tables:'}
-                {info.problems && ` ${info.problems.frames.length} frame${info.problems.frames.length === 1 ? '' : 's'} with problems`}
+                {info.problems_from && info.problems_from.n_items === 0 && <span className="bx-check-ok"> ✓ nothing left to fix</span>}
+                {info.problems && (!info.problems_from || info.problems.frames.length > 0) && ` ${info.problems.frames.length} frame${info.problems.frames.length === 1 ? '' : 's'} with problems`}
                 {info.checks && !info.checks.ok && <span className="bx-check-error"> · {conflictsText(info.checks.n_fragment_conflicts)}</span>}
                 {info.checks && info.checks.n_missing_stretches > 0 && <span className="bx-check-warn"> · {info.checks.missing_frames.toLocaleString()} frames missing flies</span>}
                 {(info.lasting_swaps?.result?.suspects?.length ?? 0) > 0
                   && <span className="bx-check-error"> · {info.lasting_swaps.result.suspects.length} suspected lasting swap{info.lasting_swaps.result.suspects.length === 1 ? '' : 's'}</span>}
                 {(info.lasting_swaps?.job || lastingStarting) && <span className="bx-check-warn"> · searching for lasting swaps…</span>}
               </summary>
-              <IntegrationChecks checks={info.checks} current={current} go={go} />
+              {info.problems_from && (
+                <div className="qc-muted bx-checks-more" data-panel="problems-from">
+                  {info.problems_from.n_items
+                    ? <>Found by the publisher&apos;s integration (a copy of the Drive exchange is not integrated here). Click a row to open its frame,
+                      fix the boxes, tick “looked at”, then Upload my annotations (Drive exchange tab): the publisher integrates again and sends a new list.</>
+                    : <>The publisher&apos;s last integration found nothing to fix.</>}
+                </div>
+              )}
+              {info.exchange?.role === 'publisher' && (info.problems || info.checks) && (
+                <div className="bx-lasting-actions" data-panel="send-problems">
+                  <button onClick={sendProblems} disabled={sendingProblems} data-action="send-problems"
+                          title="Put this list on Drive for the annotators of this experiment (Drive exchange): it replaces the list sent before. A minimal bundle is built again with the frames of these problems">
+                    {sendingProblems ? 'Sending problems…' : 'Send problems to annotators'}
+                  </button>
+                  <span className="qc-muted" data-problems-sent={info.problems_sent?.sent_at ?? ''}>
+                    {info.problems_sent
+                      ? `Sent ${fmtTime(info.problems_sent.sent_at)} (${info.problems_sent.n_items} row${info.problems_sent.n_items === 1 ? '' : 's'}, integration of ${fmtTime(info.problems_sent.integrated_at)})`
+                        + (info.problems_sent.integrated_at && Math.max(info.problems?.mtime ?? 0, info.checks?.mtime ?? 0) > info.problems_sent.integrated_at + 1 ? ': integrated again since, not sent' : '')
+                      : 'Not sent to the annotators yet'}
+                  </span>
+                </div>
+              )}
+              <IntegrationChecks checks={info.checks} current={current} go={go} seen={problemsSeen} onSeen={markSeen} />
               <LastingSwaps state={info.lasting_swaps} current={current} go={go} zt0={zt0} onSearch={searchLasting}
-                            starting={lastingStarting} onOpenReview={(set) => onOpenReview?.(set)} />
+                            starting={lastingStarting} onOpenReview={(set) => onOpenReview?.(set)} seen={problemsSeen} onSeen={markSeen} />
               {info.problems && <div className="ov-scroll bx-problems-list">
                 <table className="pe-table ov-table pose-table sl-table">
                   <tbody>
                     {info.problems.frames.map((p) => (
-                      <tr key={p.frame_number} className={p.frame_number === current ? 'pose-selected' : undefined} onClick={() => go(p.frame_number)}>
+                      <tr key={p.frame_number} data-problem-frame={p.frame_number}
+                          className={seenClass(problemsSeen, `frame:${p.frame_number}`, p.frame_number === current)} onClick={() => go(p.frame_number)}>
                         <td className="qc-num">{p.frame_number.toLocaleString()}</td>
                         <td className="qc-muted bx-reason">{p.problems.join(', ')}</td>
+                        <SeenCell seen={problemsSeen} k={`frame:${p.frame_number}`} onSeen={markSeen} />
                       </tr>
                     ))}
                   </tbody>

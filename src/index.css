@@ -1139,6 +1139,11 @@ button.ov-sheet.ov-sheet-error { border-color: var(--danger); color: var(--dange
 .bx-checks-more { padding: 2px 4px; font-size: 11px; }
 .bx-lasting { border-top: 1px solid var(--border); padding-top: 4px; }
 .bx-lasting-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
+.bx-lasting-actions .qc-muted { align-self: center; font-size: 11px; }
+/* Drive exchange: the publisher's problems on an annotator's copy, rows marked as looked at */
+.bx-seen { white-space: nowrap; font-size: 11px; width: 1%; }
+.bx-seen label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; color: var(--subtext); }
+.bx-seen-row td.qc-num, .bx-seen-row td.bx-reason { opacity: 0.45; }
 .bx-regions { border-bottom: 1px solid var(--border); font-size: 12px; max-height: 170px; overflow: auto; }
 .bx-regions-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 .bx-region { cursor: pointer; padding: 2px 4px; border-radius: 4px; line-height: 1.35; }
