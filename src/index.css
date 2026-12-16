@@ -1561,3 +1561,7 @@ button[data-action=next-uncertain] { white-space: nowrap; }
     content: attr(data-label); flex: 0 0 104px; color: var(--subtext); font-size: 12px;
   }
 }
+/* Annotate tab, the publisher's Check labels findings (LabelCheckSent): the message on a row of its own under each finding */
+.bx-problems-list tr[data-label-finding] td { border-bottom: none; }
+.bx-problems-list tr.bx-finding-what td { white-space: normal; font-size: 12px; line-height: 1.35; padding-top: 0; cursor: pointer; }
+.bx-problems-list tr.bx-finding-what.bx-seen-row td { opacity: 0.45; }

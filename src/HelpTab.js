@@ -1217,6 +1217,10 @@ export default function HelpTab() {
             publisher sees how many in the Annotators table after your upload), then <b>Upload my annotations</b>. The publisher
             imports, integrates again and sends the new list, which replaces the old one (and its ticks), until it says
             <i> nothing left to fix</i>.
+            The findings of <b>Check labels</b> go too, in their own section (<i>Check labels (the publisher's, time)</i>: the
+            frame, the flies and what is wrong, e.g. <i>the boxes of flies 9 and 10 are on the same fly</i>), so problems found
+            before integrating can be sent without integrating: the button then works with Check labels alone and says what it
+            sends. Findings marked fine are left out; when the tracking changed after the check, run Check labels again first.
           </p>
           <p>
             Annotators can run this app without flyhostel and idtrackerai (<code>pip install ".[annotator]"</code>): then the

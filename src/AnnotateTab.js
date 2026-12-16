@@ -11,7 +11,7 @@
 // predict --assign / complete, with the carry-over of swaps between clips): unsaved frames then open with its boxes,
 // the uncertain ones marked "!", and the frames it flagged (what a person must check) listed with ⚑ (G / Shift+G).
 
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, Fragment } from 'react';
 import api, { apiUrl } from './api';
 import { useElementSize, useFillHeight, useMediaQuery } from './layout';
 import { useConsole } from './MessageConsole';
@@ -934,6 +934,22 @@ const dropText = (plan, zt0) => {
   return lines.join('\n');
 };
 const conflictsText = (n) => `${n} fragment${n === 1 ? '' : 's'} with more than one identity`;
+// What "Send problems to annotators" sends (publisher): the last integration's rows and / or the last Check labels' findings
+const integrationRows = (info) => (info?.problems?.frames?.length ?? 0) + (info?.checks?.n_fragment_conflicts ?? 0)
+  + (info?.checks?.n_missing_stretches ?? 0) + (info?.lasting_swaps?.result?.suspects?.length ?? 0);
+const sendWhat = (info) => {
+  const out = [];
+  if (info?.problems || info?.checks) {
+    const n = integrationRows(info);
+    out.push(`the problems of the last integration (${fmtTime(Math.max(info.problems?.mtime ?? 0, info.checks?.mtime ?? 0))}): ${n} row${n === 1 ? '' : 's'}`);
+  } else out.push('no integration (never run here)');
+  const lc = info?.label_check_last;
+  if (!lc) out.push('no Check labels findings (Check labels has not run here)');
+  else if (lc.database_changed) out.push(`no Check labels findings: the tracking changed after the last check (${fmtTime(lc.checked)}), run Check labels again`);
+  else out.push(`the findings of the last Check labels (${fmtTime(lc.checked)}): ${lc.n}, those marked fine left out (run Check labels again first to include boxes saved after it)`);
+  return out;
+};
+const canSend = (info) => !!(info?.problems || info?.checks || (info?.label_check_last && !info.label_check_last.database_changed));
 // On an annotator's copy (Drive exchange) the panel lists the problems its publisher sent (server
 // exchange_problems.py, `problems_from`): each row can be marked as looked at (`seen`: key -> {at, by}).
 // `seen` undefined: the integration is this server's own, no marks.
@@ -948,6 +964,50 @@ function SeenCell({ seen, k, onSeen }) {
   );
 }
 const seenClass = (seen, k, selected) => [selected ? 'pose-selected' : '', seen?.[k] ? 'bx-seen-row' : ''].filter(Boolean).join(' ') || undefined;
+// The publisher's last Check labels sent with the problems (exchange_problems.py `label_check`, label_check.last_findings):
+// its own section of the panel, every finding a row (frame, flies, the message) that opens its frame, with a looked at box.
+const LC_KIND = { exchange: 'labels swapped', double: 'two labels on one fly', same_place: 'two boxes on one fly' };
+function LabelCheckSent({ found, current, go, zt0, seen, onSeen }) {
+  if (!found) return null;
+  const entries = found.entries || [];
+  return (
+    <div className="bx-checks" data-label-check-sent={entries.length}>
+      <div className={entries.length ? 'bx-check-error' : 'bx-check-ok'} data-check="label-check">
+        {entries.length
+          ? `✗ Check labels (the publisher's, ${fmtTime(found.checked)}): ${entries.length} finding${entries.length === 1 ? '' : 's'} in the saved labels`
+          : `✓ Check labels (the publisher's, ${fmtTime(found.checked)}): nothing found in the saved labels`}
+        {found.current === false && <span className="qc-muted"> (boxes were saved after this check)</span>}
+      </div>
+      {entries.length > 0 && (
+        <div className="ov-scroll bx-problems-list">
+          <table className="pe-table ov-table pose-table sl-table">
+            <tbody>
+              {entries.map((e) => {
+                const cls = seenClass(seen, `label:${e.sig}`, e.frame === current);
+                const title = `${e.what}${e.reach ? ` Wrong after Integrate: ${e.reach}.` : ''}${e.doubtful ? ` Maybe not a mistake: ${e.doubtful}.` : ''}`;
+                return (
+                  <Fragment key={e.sig}>
+                    <tr data-label-finding={e.sig} data-label-frame={e.frame} className={cls} onClick={() => go(e.frame)} title={title}>
+                      <td className="qc-num">{e.frame.toLocaleString()}</td>
+                      <td className="qc-muted bx-reason">
+                        <b>flies {e.flies.join(', ')}</b> · {LC_KIND[e.kind] || e.kind}{e.clock != null ? ` · ${ztOfClock(e.clock, zt0)}` : ''}
+                        {e.doubtful ? ' · doubtful' : ''}
+                      </td>
+                      <SeenCell seen={seen} k={`label:${e.sig}`} onSeen={onSeen} />
+                    </tr>
+                    <tr className={`bx-finding-what${cls ? ` ${cls}` : ''}`} onClick={() => go(e.frame)} title={title}>
+                      <td colSpan={seen ? 3 : 2} className="qc-muted">{e.what}</td>
+                    </tr>
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
 function IntegrationChecks({ checks, current, go, seen, onSeen }) {
   if (!checks) return null;
   const conflicts = checks.fragment_conflicts || [];
@@ -2901,12 +2961,10 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   // the publisher's rows as looked at
   const [sendingProblems, setSendingProblems] = useState(false);
   const sendProblems = useCallback(() => {
-    const n = (info?.problems?.frames?.length ?? 0) + (info?.checks?.n_fragment_conflicts ?? 0) + (info?.checks?.n_missing_stretches ?? 0)
-      + (info?.lasting_swaps?.result?.suspects?.length ?? 0);
     const minimal = info?.exchange?.kind === 'minimal';
-    if (!window.confirm(`Send the problems of the last integration (${n} row${n === 1 ? '' : 's'}) to the annotators of ${info?.experiment} on Drive? `
-      + 'They replace the list sent before. '
-      + (minimal ? 'The minimal bundle is built again with the frames of the problems and sent (only the clips that change).'
+    if (!window.confirm(`Send to the annotators of ${info?.experiment} on Drive:\n${sendWhat(info).map((l) => `  • ${l}`).join('\n')}\n\n`
+      + 'This replaces the list sent before. '
+      + (minimal ? 'The minimal bundle is built again with the frames of these problems (± 3) and sent (only the clips that change).'
         : 'They come with the next pull of each annotator.'))) return;
     setSendingProblems(true);
     api.post('/api/exchange/send_problems', { experiment: info?.experiment })
@@ -3169,21 +3227,27 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             </div>
           )}
           <SceneList scenes={shownScenes} currentK={currentScene?.k} onPick={pick} zt0={zt0} />
-          {(info?.problems || info?.checks || info?.lasting_swaps?.validated || info?.lasting_swaps?.result) && (
+          {(info?.problems || info?.checks || info?.lasting_swaps?.validated || info?.lasting_swaps?.result || info?.label_check_from
+            || (info?.exchange?.role === 'publisher' && info?.label_check_last)) && (
             <details className="bx-problems" data-panel="last-integration"
                      open={(info.problems?.frames.length ?? 0) > 0 || (!!info.checks && (!info.checks.ok || info.checks.n_missing_stretches > 0))
                            || (info.lasting_swaps?.result?.suspects?.length ?? 0) > 0 || !!info.lasting_swaps?.job || lastingStarting
-                           || (info.problems_from?.n_items ?? 0) > 0}>
+                           || (info.problems_from?.n_items ?? 0) > 0 || (info.label_check_from?.entries?.length ?? 0) > 0}>
               <summary>
                 {info.problems_from
                   ? <span data-problems-from={info.problems_from.sent_at}>
-                      {`From the publisher's integration${info.problems_from.publisher || info.problems_from.sent_by ? ` (${info.problems_from.sent_by || info.problems_from.publisher})` : ''}`
-                        + ` at ${fmtTime(info.problems_from.integrated_at)}, sent ${fmtTime(info.problems_from.sent_at)}`
+                      {`From the publisher${info.problems_from.publisher || info.problems_from.sent_by ? ` (${info.problems_from.sent_by || info.problems_from.publisher})` : ''}: `
+                        + [info.problems_from.integration !== false ? `integration at ${fmtTime(info.problems_from.integrated_at)}` : null,
+                          info.problems_from.label_checked_at ? `Check labels at ${fmtTime(info.problems_from.label_checked_at)}` : null].filter(Boolean).join(', ')
+                        + `, sent ${fmtTime(info.problems_from.sent_at)}`
                         + (info.problems_from.n_items ? ` · ${Object.keys(problemsSeen || {}).length} of ${info.problems_from.n_items} looked at:` : ':')}
                     </span>
                   : info.problems || info.checks
                   ? `After the last integration (${fmtTime(Math.max(info.problems?.mtime ?? 0, info.checks?.mtime ?? 0))}):`
+                  : info.exchange?.role === 'publisher' && info.label_check_last ? `Not integrated here; Check labels of ${fmtTime(info.label_check_last.checked)}:`
                   : 'Validated tables:'}
+                {!info.problems_from && !info.problems && !info.checks && info.label_check_last && !info.label_check_last.database_changed
+                  && <span className={info.label_check_last.n ? 'bx-check-error' : 'bx-check-ok'}> {info.label_check_last.n} finding{info.label_check_last.n === 1 ? '' : 's'} to send</span>}
                 {info.problems_from && info.problems_from.n_items === 0 && <span className="bx-check-ok"> ✓ nothing left to fix</span>}
                 {info.problems && (!info.problems_from || info.problems.frames.length > 0) && ` ${info.problems.frames.length} frame${info.problems.frames.length === 1 ? '' : 's'} with problems`}
                 {info.checks && !info.checks.ok && <span className="bx-check-error"> · {conflictsText(info.checks.n_fragment_conflicts)}</span>}
@@ -3195,25 +3259,31 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
               {info.problems_from && (
                 <div className="qc-muted bx-checks-more" data-panel="problems-from">
                   {info.problems_from.n_items
-                    ? <>Found by the publisher&apos;s integration (a copy of the Drive exchange is not integrated here). Click a row to open its frame,
-                      fix the boxes, tick “looked at”, then Upload my annotations (Drive exchange tab): the publisher integrates again and sends a new list.</>
-                    : <>The publisher&apos;s last integration found nothing to fix.</>}
+                    ? <>Found by the publisher&apos;s {[info.problems_from.integration !== false && 'integration', info.problems_from.label_checked_at && 'Check labels'].filter(Boolean).join(' and ')}
+                      {' '}(a copy of the Drive exchange is not integrated or checked here). Click a row to open its frame,
+                      fix the boxes, tick “looked at”, then Upload my annotations (Drive exchange tab): the publisher {info.problems_from.integration !== false ? 'integrates' : 'checks the labels'} again and sends a new list.</>
+                    : <>The publisher&apos;s last {info.problems_from.integration !== false ? 'integration' : 'Check labels'} found nothing to fix.</>}
                 </div>
               )}
-              {info.exchange?.role === 'publisher' && (info.problems || info.checks) && (
+              {info.exchange?.role === 'publisher' && (info.problems || info.checks || info.label_check_last) && (
                 <div className="bx-lasting-actions" data-panel="send-problems">
-                  <button onClick={sendProblems} disabled={sendingProblems} data-action="send-problems"
-                          title="Put this list on Drive for the annotators of this experiment (Drive exchange): it replaces the list sent before. A minimal bundle is built again with the frames of these problems">
+                  <button onClick={sendProblems} disabled={sendingProblems || !canSend(info)} data-action="send-problems"
+                          title={`Put on Drive for the annotators of this experiment (Drive exchange), replacing the list sent before:\n${sendWhat(info).join('\n')}`}>
                     {sendingProblems ? 'Sending problems…' : 'Send problems to annotators'}
                   </button>
                   <span className="qc-muted" data-problems-sent={info.problems_sent?.sent_at ?? ''}>
                     {info.problems_sent
-                      ? `Sent ${fmtTime(info.problems_sent.sent_at)} (${info.problems_sent.n_items} row${info.problems_sent.n_items === 1 ? '' : 's'}, integration of ${fmtTime(info.problems_sent.integrated_at)})`
+                      ? `Sent ${fmtTime(info.problems_sent.sent_at)} (${info.problems_sent.n_items} row${info.problems_sent.n_items === 1 ? '' : 's'}: `
+                        + [info.problems_sent.integration !== false ? `integration of ${fmtTime(info.problems_sent.integrated_at)}` : null,
+                          info.problems_sent.label_checked_at ? `Check labels of ${fmtTime(info.problems_sent.label_checked_at)}` : null].filter(Boolean).join(', ') + ')'
+                        + (info.label_check_last && !info.label_check_last.database_changed && (info.label_check_last.checked ?? 0) > (info.problems_sent.label_checked_at ?? 0) + 1 ? ': checked labels again since, not sent' : '')
                         + (info.problems_sent.integrated_at && Math.max(info.problems?.mtime ?? 0, info.checks?.mtime ?? 0) > info.problems_sent.integrated_at + 1 ? ': integrated again since, not sent' : '')
                       : 'Not sent to the annotators yet'}
                   </span>
+                  <div className="qc-muted" data-send-what>Sends: {sendWhat(info).join('; ')}.</div>
                 </div>
               )}
+              <LabelCheckSent found={info.label_check_from} current={current} go={go} zt0={zt0} seen={problemsSeen} onSeen={markSeen} />
               <IntegrationChecks checks={info.checks} current={current} go={go} seen={problemsSeen} onSeen={markSeen} />
               <LastingSwaps state={info.lasting_swaps} current={current} go={go} zt0={zt0} onSearch={searchLasting}
                             starting={lastingStarting} onOpenReview={(set) => onOpenReview?.(set)} seen={problemsSeen} onSeen={markSeen} />
