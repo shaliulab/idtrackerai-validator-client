@@ -559,6 +559,16 @@ export default function HelpTab() {
               the deepethogram clip and the bout's frames, which place it in the movie when the file has them. Verdicts are saved
               as for any event.
             </li>
+            <li>
+              <b>Detector v1 / v2</b>: since 2026-12-17 a looser detector (v2) adds events after v1&apos;s (v1&apos;s numbers are
+              unchanged). The <i>det</i> column and the event line say which found the event; the <i>detector</i> select keeps
+              v1 or v2 only in every selection (not the deepethogram bouts). Calls the model has not made yet (the touch calls
+              of v2 events for a while) show <b>—</b>: never counted as <i>no</i>, nor compared with your label.
+            </li>
+            <li>
+              Long queues (more than 600 events, e.g. the ~16,000 <i>difficult</i> ones with a large size) draw only the rows
+              in view of the table; scroll, ← → and the column sorts work on the whole queue.
+            </li>
           </ul>
         </Section>
 
@@ -685,7 +695,9 @@ export default function HelpTab() {
               The bar above the ethogram switches between them: ◀ ▶ (<Key>,</Key> / <Key>.</Key>) move the cursor and the
               fly&apos;s movie to the previous / next event from the cursor (from the open one while its card is up). <i>only rejections</i>, <i>only touches</i> (the leg touches
               the partner / the partner touches the fly / either) and <i>classified events</i> or <i>all detector
-              events</i> choose which are shown (the others are faint on the strip); a click on a keypoint opens it.
+              events</i> choose which are shown (the others are faint on the strip), and so does <i>detectors v1 + v2 / v1
+              only / v2 only</i> (the detector that found the event, also named on the event&apos;s card and in its tooltip);
+              a click on a keypoint opens it. A call not made yet (the touch calls of v2 events for a while) shows —.
             </li>
             <li>
               Above the video three lights give the calls of the event at the cursor: <b>Rejection</b>,{' '}

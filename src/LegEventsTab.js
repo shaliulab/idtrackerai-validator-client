@@ -16,7 +16,9 @@ import './LegEvents.css';
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const flatName = (name) => (name || '').replace(/\//g, '_').replace(/_arenas_(\d+)$/, '_arena$1');
 const experimentOf = (fly) => fly.split('__')[0];
-const MAX_ROWS = 2000;
+// rows of the table (the fly with the most events had 2,237 with the v2 detector of 2026-12-17); rows are memoized (EventRow), so
+// stepping and the clip's playhead (onCursor, ~15 Hz while playing) do not render them all again
+const MAX_ROWS = 5000;
 
 function CallCell({ e, c }) {
   const p = e.prediction;
@@ -31,6 +33,25 @@ function CallCell({ e, c }) {
     </td>
   );
 }
+
+const EventRow = React.memo(function EventRow({ e, current, onOpen }) {
+  return (
+    <tr data-legs-row={e.key} data-legs-key={e.key} className={current ? 'current' : ''} onClick={() => onOpen(e.key)}>
+      <td>{e.event ?? '—'}</td>
+      <td>{formatClock(Math.floor(e.start))}</td>
+      <td>{(e.end - e.start).toFixed(2)}</td>
+      <td>{e.detector_version || '—'}</td>
+      <td>{e.prediction?.side_call || '—'}</td>
+      {CALLS.map((c) => <CallCell key={c.id} e={e} c={c} />)}
+      <td>
+        {e.contact?.leg?.during ? (e.contact.leg.during.yes ? 'yes' : 'no') : '—'}
+        {' / '}
+        {e.contact?.partner?.during ? (e.contact.partner.during.yes ? 'yes' : 'no') : '—'}
+      </td>
+      <td>{e.review?.verdict || <span className="lk-dim">—</span>}</td>
+    </tr>
+  );
+});
 
 export default function LegEventsTab({ active, experiment, onOpenFly }) {
   const narrow = useIsNarrow();
@@ -97,7 +118,7 @@ export default function LegEventsTab({ active, experiment, onOpenFly }) {
   };
 
   const current = playZt != null ? legs.eventAt(playZt) : null;
-  const rows = shown.length > MAX_ROWS ? shown.slice(0, MAX_ROWS) : shown;
+  const rows = useMemo(() => (shown.length > MAX_ROWS ? shown.slice(0, MAX_ROWS) : shown), [shown]);
   return (
     <div className="lt-tab" data-legs-tab={fly || ''}>
       <div className="card" style={{ marginBottom: 8 }}>
@@ -149,28 +170,13 @@ export default function LegEventsTab({ active, experiment, onOpenFly }) {
             <table className="lt-table stack-narrow">
               <thead>
                 <tr>
-                  <th>#</th><th>ZT</th><th>s</th><th>side</th>
+                  <th>#</th><th>ZT</th><th>s</th><th title="the middle-leg detector: v1, or the looser v2 of 2026-12-17">det</th><th>side</th>
                   {CALLS.map((c) => <th key={c.id}>{c.short}</th>)}
                   <th>contact (leg / partner)</th><th>owner's label</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((e) => (
-                  <tr key={e.key} data-legs-row={e.key} data-legs-key={e.key} className={open?.key === e.key ? 'current' : ''}
-                      onClick={() => setOpenKey(e.key)}>
-                    <td>{e.event ?? '—'}</td>
-                    <td>{formatClock(Math.floor(e.start))}</td>
-                    <td>{(e.end - e.start).toFixed(2)}</td>
-                    <td>{e.prediction?.side_call || '—'}</td>
-                    {CALLS.map((c) => <CallCell key={c.id} e={e} c={c} />)}
-                    <td>
-                      {e.contact?.leg?.during ? (e.contact.leg.during.yes ? 'yes' : 'no') : '—'}
-                      {' / '}
-                      {e.contact?.partner?.during ? (e.contact.partner.during.yes ? 'yes' : 'no') : '—'}
-                    </td>
-                    <td>{e.review?.verdict || <span className="lk-dim">—</span>}</td>
-                  </tr>
-                ))}
+                {rows.map((e) => <EventRow key={e.key} e={e} current={open?.key === e.key} onOpen={setOpenKey} />)}
               </tbody>
             </table>
           </div>

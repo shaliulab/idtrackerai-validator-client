@@ -74,6 +74,8 @@ export function useLegEvents({ fly, active, clock = null, panelAlways = false })
   const [onlyRejections, setOnlyRejections] = useStored('fh-ethogram-legs-rejections', false);
   const [onlyTouches, setOnlyTouches] = useStored('fh-ethogram-legs-touches', false);
   const [touchKind, setTouchKind] = useStored('fh-ethogram-legs-touch-kind', 'leg');
+  // the middle-leg detector of the event (detector_version: v1, or the looser v2 of 2026-12-17; none said = v1), or both
+  const [detector, setDetector] = useStored('fh-ethogram-legs-detector', 'all');
   const [speed, setSpeed] = useStored('fh-ethogram-legs-speed', 0.5);
   const [pad, setPad] = useStored('fh-ethogram-legs-pad', 2);
   const [loop, setLoop] = useStored('fh-ethogram-legs-loop', true);
@@ -103,7 +105,8 @@ export function useLegEvents({ fly, active, clock = null, panelAlways = false })
   const pop = population === 'all' || !nScored ? 'all' : 'scored';
   const pool = useMemo(() => (pop === 'all' ? all : all.filter((e) => e.scored)), [all, pop]);
   const pass = useCallback((e) => (!onlyRejections || e.prediction?.rejection_call === 1)
-    && (!onlyTouches || touches(e, touchKind)), [onlyRejections, onlyTouches, touchKind]);
+    && (!onlyTouches || touches(e, touchKind))
+    && (detector === 'all' || (e.detector_version || 'v1') === detector), [onlyRejections, onlyTouches, touchKind, detector]);
   const shown = useMemo(() => pool.filter(pass), [pool, pass]);
   const open = useMemo(() => all.find((e) => e.key === openKey) || null, [all, openKey]);
   // the card is up: the open event plays in LegEventPanel (always in the Leg events tab; in the Ethograms tab when asked for,
@@ -155,7 +158,7 @@ export function useLegEvents({ fly, active, clock = null, panelAlways = false })
   return {
     data, error, reload: load, all, pool, shown, open, openPos, openKey, setOpenKey, neighbour, keypoints, eventAt, panel, clock, confLanes,
     card, setCard, conf, setConf, show, setShow, population: pop, setPopulation, nScored, onlyRejections, setOnlyRejections, onlyTouches, setOnlyTouches,
-    touchKind, setTouchKind, speed, setSpeed, pad, setPad, loop, setLoop, autoplay, setAutoplay,
+    touchKind, setTouchKind, detector, setDetector, speed, setSpeed, pad, setPad, loop, setLoop, autoplay, setAutoplay,
   };
 }
 
@@ -165,6 +168,7 @@ export function LegEventBar({ legs, cursorT, onOpen, active, inTab = false }) {
     data, error, all, pool, shown, open, neighbour, show, setShow, population, setPopulation, nScored, panel, eventAt,
     card, setCard, conf, setConf, setOpenKey, clock,
     onlyRejections, setOnlyRejections, onlyTouches, setOnlyTouches, touchKind, setTouchKind, autoplay, setAutoplay,
+    detector, setDetector,
   } = legs;
   // where we are: the open event while its card is up, else the event at the cursor
   const here = panel ? open : (cursorT != null && clock ? eventAt(clock.toZt(cursorT)) : null);
@@ -202,6 +206,7 @@ export function LegEventBar({ legs, cursorT, onOpen, active, inTab = false }) {
   if (error) return <div className="lk-bar lk-note" data-leg-events="error">Leg events: {error}</div>;
   if (!all.length) return <div className="lk-bar lk-note" data-leg-events="0">No leg events for this fly.</div>;
   const nRej = pool.filter((e) => e.prediction?.rejection_call === 1).length;
+  const nV1 = all.filter((e) => (e.detector_version || 'v1') === 'v1').length;
   const prev = neighbour(-1, cursorT), next = neighbour(1, cursorT);
   return (
     <div className="lk-bar" data-leg-events={all.length} data-leg-shown={shown.length}>
@@ -253,6 +258,13 @@ export function LegEventBar({ legs, cursorT, onOpen, active, inTab = false }) {
             {TOUCH_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
           </select>
         )}
+        <label title="The middle-leg detector that found the event: v1, or the looser v2 of 2026-12-17 (its touch calls may be missing for a while: shown —)">
+          <select value={detector} onChange={(e) => setDetector(e.target.value)} data-leg-detector>
+            <option value="all">detectors v1 + v2</option>
+            <option value="v1">detector v1 only ({nV1})</option>
+            <option value="v2">detector v2 only ({all.length - nV1})</option>
+          </select>
+        </label>
         {!inTab && (
           <label title="Under the Leg events strip: each event's p of the three calls, with the call's threshold (dashed)">
             <input type="checkbox" checked={conf} onChange={(e) => setConf(e.target.checked)} disabled={!show} data-leg-conf-toggle />
@@ -329,7 +341,9 @@ export function EventFacts({ e, info }) {
     <div className="lk-facts" data-leg-facts={e.key}>
       <div className="lk-facts-head">
         <b>#{e.event ?? '—'}</b> · ZT {formatClock(Math.floor(e.start))}<small>.{String(Math.round((e.start % 1) * 1000)).padStart(3, '0')}</small>
-        {' '}· {(e.end - e.start).toFixed(2)} s{e.leg ? ` · detector ${e.leg}` : ''}{e.strokes != null ? ` · ${e.strokes} strokes` : ''}
+        {' '}· {(e.end - e.start).toFixed(2)} s
+        {e.detector_version && <span data-leg-detector-version={e.detector_version}> · detector {e.detector_version}</span>}
+        {e.leg ? ` · leg ${e.leg}` : ''}{e.strokes != null ? ` · ${e.strokes} strokes` : ''}
         {!e.scored && <span className="lk-dim"> · not scored by the classifier</span>}
       </div>
       <table>

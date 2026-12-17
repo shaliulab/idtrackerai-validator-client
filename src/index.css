@@ -1311,6 +1311,11 @@ button[data-action=next-uncertain] { white-space: nowrap; }
 
 /* Leg movements tab (LegValidator.js) */
 .leg-layout { display: flex; flex-direction: column; min-height: 360px; }
+/* long queues (LegValidator VIRTUAL_MIN): only the rows in view, spacers above / below; rows one line */
+.pe-table tbody tr.leg-spacer { border: 0; cursor: default; background: none; }
+.pe-table tbody tr.leg-vrow { height: 30px; }   /* LegValidator ROW_H */
+.pe-table tbody tr.leg-vrow td { overflow: hidden; padding-top: 0; padding-bottom: 0; height: 29px; box-sizing: border-box; }
+.pe-table tbody tr.leg-vrow .leg-chip { line-height: 16px; }
 .leg-media { flex-shrink: 0; display: flex; gap: 12px; padding: 8px; box-sizing: border-box; overflow: hidden; }
 .leg-video { position: relative; flex-shrink: 1; min-width: 200px; max-width: 60%; }
 .leg-video-error { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;

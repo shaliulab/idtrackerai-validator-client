@@ -772,7 +772,7 @@ export default function EthogramTrack({
     legTooltip = (
       <div className="eth-tooltip" style={{ left: Math.min(legHover.x + 14, Math.max(0, width - 260)),
                                             top: (legHover.where === 'conf' ? confH : LEGS_H) + 4 }} data-leg-tooltip>
-        <div><b>leg event #{e.event ?? '—'}</b><span className="eth-dim"> · ZT {formatClock(e.start)} · {(e.end - e.start).toFixed(1)} s</span></div>
+        <div><b>leg event #{e.event ?? '—'}</b><span className="eth-dim"> · ZT {formatClock(e.start)} · {(e.end - e.start).toFixed(1)} s{e.detector_version ? ` · detector ${e.detector_version}` : ''}</span></div>
         {e.scored ? (
           <>
             <div>rejection <b>{yn(p.rejection_call)}</b> <span className="eth-dim">p {pf(p.p_middle)}</span> · side {p.side_call || '—'}</div>

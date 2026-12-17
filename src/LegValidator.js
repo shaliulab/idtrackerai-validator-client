@@ -94,6 +94,18 @@ const LEG_NAME = { mL: 'left', mR: 'right', both: 'both' };
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const keyOf = (e) => `${e.fly}|${e.start}|${e.end}`;
+// Long queues (the 15,937 difficult events of 2026-12-17: 26 s to list, 0.9 s a step with every row in the page) render only the
+// rows in view of the table's scroll box, with spacers above and below: rows are one line (nowrap) of ROW_H px (tr.leg-vrow in
+// index.css: the same height whatever the row holds, the verdict chip included).
+const VIRTUAL_MIN = 600;
+const ROW_H = 30;
+const OVERSCAN = 25;
+// the two middle-leg detectors (events/<fly>.csv's detector; v2 = the looser one of 2026-12-17); 'all' = no filter
+const DETECTOR_FILTER = [
+  { id: 'all', label: 'v1 + v2' },
+  { id: 'v1', label: 'v1 only' },
+  { id: 'v2', label: 'v2 only' },
+];
 const formatZT = (zt) => {
   const s = Math.round(zt);
   const pad = (n) => String(n).padStart(2, '0');
@@ -140,6 +152,7 @@ const SORT_COLUMNS = {
   partner: ['text', (e) => text(e.touched_by_partner)],
   model: ['num', modelValue],
   notes: ['text', (e) => text(e.notes?.trim())],
+  det: ['text', (e) => text(e.detector_version)],
 };
 // indices of `events` in the order shown
 function sortOrder(events, sort, visible) {
@@ -333,6 +346,8 @@ export default function LegValidator({ active }) {
   const [showOthers, setShowOthers] = useState(() => stored('fh-legs-others', true));
   const [showPred, setShowPred] = useState(() => stored('fh-legs-show-pred', false));   // the model's calls before a review
   const [disagree, setDisagree] = useState(() => stored('fh-legs-disagree', 'any'));
+  const [detector, setDetector] = useState(() => stored('fh-legs-detector', 'all'));   // v1 / v2 / all (server ?detector=)
+  useEffect(() => store('fh-legs-detector', detector), [detector]);
   const [sort, setSort] = useState(() => stored('fh-legs-sort', null));   // {key, dir} or null = the selection's order
   useEffect(() => store('fh-legs-sort', sort), [sort]);
   useEffect(() => store('fh-legs-show-pred', showPred), [showPred]);
@@ -437,6 +452,7 @@ export default function LegValidator({ active }) {
     try {
       const params = source === 'sample' ? { sample: sampleN, seed, which } : { fly: source, which };
       if (which === 'disagreements') params.disagree = disagree;
+      if (detector !== 'all' && which !== 'deg_missed') params.detector = detector;
       const { data } = await api.get(`${API}/events`, { params });
       const rows = unwrap(data);
       setEvents(rows);
@@ -451,7 +467,7 @@ export default function LegValidator({ active }) {
     } finally {
       setLoading(false);
     }
-  }, [source, sampleN, seed, which, disagree]);
+  }, [source, sampleN, seed, which, disagree, detector]);
   useEffect(() => { if (active) loadEvents(); }, [active, loadEvents]);
 
   // ── trace of the event ──
@@ -576,10 +592,44 @@ export default function LegValidator({ active }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [active, event, pos, go, nextUnreviewed, setVerdict, setWhichLeg, setTouches, setPartner, save, startLoop]);
 
+  // ── the rows in view (long queues only: VIRTUAL_MIN) ──
+  const theadRef = useRef(null);
+  const virtual = order.length > VIRTUAL_MIN;
+  const rowH = ROW_H;
+  const [box, setBox] = useState({ top: 0, height: 800 });    // the scroll box: scrollTop, clientHeight
+  const boxFrame = useRef(0);
+  const onTableScroll = useCallback(() => {
+    if (boxFrame.current) return;
+    boxFrame.current = requestAnimationFrame(() => {
+      boxFrame.current = 0;
+      const el = tableRef.current;
+      if (el) setBox((b) => (b.top === el.scrollTop && b.height === el.clientHeight ? b : { top: el.scrollTop, height: el.clientHeight }));
+    });
+  }, []);
+  useEffect(() => {
+    const el = tableRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(onTableScroll);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [onTableScroll]);
+  const headH = theadRef.current?.offsetHeight || 0;
+  const inView = Math.ceil(box.height / rowH) + 2 * OVERSCAN;
+  // (a scroll position of a longer queue than this one: the last rows)
+  const first = virtual ? Math.max(0, Math.min(Math.floor((box.top - headH) / rowH) - OVERSCAN, order.length - inView)) : 0;
+  const last = virtual ? Math.min(order.length, first + inView) : order.length;
+
   // keep the selected row in view
   useEffect(() => {
-    tableRef.current?.querySelector('tr.selected')?.scrollIntoView({ block: 'nearest' });
-  }, [idx, order]);
+    const el = tableRef.current;
+    if (!el) return;
+    if (!virtual) { el.querySelector('tr.selected')?.scrollIntoView({ block: 'nearest' }); return; }
+    if (pos < 0) return;
+    const head = theadRef.current?.offsetHeight || 0;
+    const y = head + pos * rowH;          // the row's top in the scroll box's content
+    if (y < el.scrollTop + head) el.scrollTop = y - head;
+    else if (y + rowH > el.scrollTop + el.clientHeight) el.scrollTop = y + rowH - el.clientHeight;
+  }, [idx, order]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── layout ──
   const [layoutEl, setLayoutEl] = useState(null);
@@ -656,6 +706,13 @@ export default function LegValidator({ active }) {
                   </option>
                 ))}
               </select>
+              <label title="the middle-leg detector that found the event: v1, or the looser v2 of 2026-12-17 (events numbered after v1's)">
+                detector
+                <select value={detector} onChange={(e) => setDetector(e.target.value)} data-legs-detector
+                        disabled={which === 'deg_missed'}>
+                  {DETECTOR_FILTER.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                </select>
+              </label>
               {which === 'disagreements' && (
                 <label title="which call of the model disagrees with the review">
                   disagreeing
@@ -725,6 +782,7 @@ export default function LegValidator({ active }) {
           {event && (
             <div className={`leg-event-line${event.deg_missed ? ' leg-deg' : ''}`} data-legs-event={keyOf(event)}>
               <b>{event.fly}</b> · ZT {formatZT(event.start)} · {(event.end - event.start).toFixed(1)} s
+              {event.detector_version && <span data-legs-detector-version={event.detector_version}> · detector {event.detector_version}</span>}
               {event.deg_missed ? <span data-legs-deg>
                 {' '}· <b>deepethogram bout missed by the detector</b>
                 {!blind && <>{event.deg_reason ? `: ${event.deg_reason}` : ''} · p —
@@ -824,14 +882,15 @@ export default function LegValidator({ active }) {
 
       {/* ── The queue ── */}
       <section className="card pe-bouts" style={{ marginTop: GAP }}>
-        <div className="scroll" ref={tableRef}>
-          <table className="pe-table" data-legs-table>
-            <thead>
+        <div className="scroll" ref={tableRef} onScroll={virtual ? onTableScroll : undefined}>
+          <table className="pe-table" data-legs-table data-legs-rows={order.length} data-legs-virtual={virtual ? '1' : undefined}>
+            <thead ref={theadRef}>
               <tr>
                 {sortTh(null, '#')}
                 {source === 'sample' && sortTh('fly', 'fly')}
                 {sortTh('zt', 'ZT')}
                 {sortTh('dur', 'dur')}
+                {sortTh('det', 'det', 'the detector that found the event: v1, or the looser v2 of 2026-12-17')}
                 {!blind && <>{sortTh('leg', 'leg')}{sortTh('strokes', 'strokes')}{sortTh('amplitude', 'amplitude')}
                   {sortTh('front_hind', 'front / hind', 'by the front legs\' strokes')}
                   {sortTh('tip', 'tip score / jumps', 'median score of the tip / fraction of its path in single-frame jumps; sorted by the score')}
@@ -847,8 +906,10 @@ export default function LegValidator({ active }) {
               </tr>
             </thead>
             <tbody>
-              {order.map((i) => events[i]).filter(Boolean).map((e, p) => (
-                <tr key={keyOf(e)} className={order[p] === idx ? 'selected' : undefined} data-legs-row={keyOf(e)}
+              {first > 0 && <tr className="leg-spacer" style={{ height: first * rowH }} aria-hidden="true" />}
+              {order.slice(first, last).map((i, k) => [events[i], first + k]).filter(([e]) => e).map(([e, p]) => (
+                <tr key={keyOf(e)} className={`${order[p] === idx ? 'selected' : ''}${virtual ? ' leg-vrow' : ''}` || undefined}
+                    data-legs-row={keyOf(e)}
                     onClick={() => { navRef.current = { dir: 0 }; setIdx(order[p]); }}>
                   <td title={isNoVideo(clipStatuses, e) ? `no video: ${clipStatuses[clipKey(e)].reason || ''}` : undefined}>
                     {order[p] + 1}{isNoVideo(clipStatuses, e) ? ' ⊘' : ''}
@@ -856,6 +917,7 @@ export default function LegValidator({ active }) {
                   {source === 'sample' && <td>{e.fly}</td>}
                   <td>{formatZT(e.start)}</td>
                   <td>{(e.end - e.start).toFixed(1)} s</td>
+                  <td>{e.detector_version || '—'}</td>
                   {!blind && <>
                     <td>{LEG_NAME[e.leg] || e.leg}</td>
                     <td title={e.deg_missed ? e.deg_note : undefined}>{e.deg_missed ? `DEG: ${e.deg_reason || 'missed'}` : e.strokes}</td>
@@ -882,6 +944,7 @@ export default function LegValidator({ active }) {
                   <td style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.notes}</td>
                 </tr>
               ))}
+              {last < order.length && <tr className="leg-spacer" style={{ height: (order.length - last) * rowH }} aria-hidden="true" />}
             </tbody>
           </table>
         </div>
