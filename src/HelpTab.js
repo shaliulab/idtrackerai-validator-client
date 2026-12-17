@@ -708,7 +708,8 @@ export default function HelpTab() {
             <li>
               With <i>confidence</i> ticked, three lanes under the strip show each event&apos;s probability of the three
               calls as a bar (in the call&apos;s colour when it says yes, grey when not) and the call&apos;s threshold as a
-              dashed line. Hover or click them as the strip.
+              dashed line. The event at the cursor has its bar outlined in blue at its own height and a blue mark under the
+              lane: a bar reaching the dashed line is always the event&apos;s p. Hover or click them as the strip.
             </li>
             <li>
               The <b>PE</b> track (box <i>PE</i> in the ethogram&apos;s toolbar, when the fly has PE data) shows the PE

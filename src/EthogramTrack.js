@@ -439,10 +439,16 @@ export default function EthogramTrack({
           const bh = Math.max(1, v * h);
           ctx.fillRect(Math.round(xa), base - bh, w, bh);
           if (k.key === legOpen) {
+            // the open event (the one at the cursor): its bar drawn solid and outlined at its own height, plus a mark under the
+            // baseline. Never anything above the bar: an outline of the whole lane read as a bar above the threshold (owner,
+            // 2026-12-17: p 0.03 at frame 1265377 of FlyHostel3_12X_2026-11-10 __01 looked like p > 0.5)
             ctx.globalAlpha = 1;
+            ctx.fillRect(Math.round(xa), base - bh, w, bh);
             ctx.strokeStyle = accent;
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(Math.round(xa) - 1.5, top - 1, w + 3, h + 2);
+            ctx.lineWidth = 1;
+            ctx.strokeRect(Math.round(xa) - 0.5, base - bh - 0.5, w + 1, bh + 1);
+            ctx.fillStyle = accent;
+            ctx.fillRect(Math.round(xa) - 1, base + 1, w + 2, 2);
           }
         }
         ctx.globalAlpha = 1;
