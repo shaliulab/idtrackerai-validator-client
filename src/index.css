@@ -1171,6 +1171,8 @@ button[data-action=next-uncertain] { white-space: nowrap; }
 .bx-source-carried { border-color: #8b5cf6; }
 .bx-cell.bx-carried { background: #a78bfa; }
 .bx-view { display: flex; flex-direction: column; overflow: hidden; }
+.bx-temp-scene { flex: none; margin: 0 0 8px; padding: 8px 10px; border: 1px solid #0072b2; border-radius: 6px; background: color-mix(in srgb, #0072b2 12%, transparent); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.bx-temp-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .bx-skipped { flex: none; margin-bottom: 8px; border: 1px solid #f97316; border-radius: 6px; background: color-mix(in srgb, #f97316 12%, transparent); font-size: 12px; }
 .bx-skipped-head { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; position: relative; padding: 4px 44px 4px 8px; }
 .bx-skipped-close { position: absolute; top: 2px; right: 2px; padding: 0 8px; min-height: 24px; border: none; background: none; }

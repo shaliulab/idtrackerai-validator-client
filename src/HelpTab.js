@@ -1090,8 +1090,12 @@ export default function HelpTab() {
             (also where a correction stopped partway and the swap starts again later), one fly of the tracking with two different
             labels, and two boxes on the same fly. Each place says which flies, what is wrong and how far it would go: a few frames,
             the rest of the chunk, or on into the later chunks. The worst come first, the <b>doubtful</b> ones last. Click one to open
-            its frame; the bar above the frame goes to the next one and back to the list, which is checked again with what you saved
-            since. <b>Fine</b> takes away a place that is right as it is; it comes back only if the boxes of those flies change there.
+            its frame as a <b>Check labels scene</b>: a scene of exactly its flagged frames (the frames you saved from the change to its
+            last wrong frame, as listed under it, e.g. frames 1,024,553–1,024,557; <b>Before</b> in the bar still opens the frame before). <Key>F</Key> / <Key>D</Key> step inside it and stop
+            at its ends, <Key>Shift</Key>+<Key>F</Key> / <Key>Shift</Key>+<Key>D</Key> go to its last / first frame; the box above
+            the scene list says which frames they are, and <b>← Back to scenes</b> there (or the bar's ✕, Back to the list, a scene
+            clicked in the list) gives F / D back to the scenes of the list, unchanged. The bar above the frame goes to the next
+            place and back to the list, which is checked again with what you saved since. <b>Fine</b> takes away a place that is right as it is; it comes back only if the boxes of those flies change there.
             Nothing is ever corrected for you. It takes some seconds (a 12-fly night about 15 s).
           </p>
           <p>

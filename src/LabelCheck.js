@@ -1,10 +1,11 @@
 // "Check labels" of the Annotate tab (server: label_check.py): places in the SAVED frames where two flies trade labels, or
 // where one fly of the tracking has two, worst first. Opened with the button and by Integrate, which goes on by itself when
 // nothing is found and otherwise asks. It only reads. Opening a place closes the dialog and leaves a bar above the frame
-// with the next / previous one and the way back; the list is checked again then (only what was saved since).
+// with the next / previous one and the way back, and makes its frames a temporary scene of the tab (tempScene.js); the list is checked again then (only what was saved since).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import api from './api';
 import { useConsole } from './MessageConsole';
+import { tempSceneOf } from './tempScene';
 import './LabelCheck.css';
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
@@ -38,16 +39,19 @@ async function runCheck({ experiment, zt, force, onProgress, alive }) {
   throw new Error('labels kept being saved while they were checked: try again');
 }
 
-function Entry({ e, zt0, labelColor, current, onOpen, onFine }) {
+function Entry({ e, zt0, labelColor, current, onOpen, onFine, placeOf }) {
   const [label, tip] = EFFECTS[e.effect];
+  const place = placeOf ? placeOf(e) : tempSceneOf(e);
+  const last = place.start + place.length - 1;
   return (
     <li className={`lc-entry lc-${e.effect}${e.doubtful ? ' lc-doubtful' : ''}${e.fine ? ' lc-fine' : ''}${current ? ' lc-on' : ''}`}
-        data-lc-entry={e.frame} data-lc-sig={e.sig} data-lc-kind={e.kind}>
+        data-lc-entry={e.frame} data-lc-sig={e.sig} data-lc-kind={e.kind} data-lc-scene={`${place.start}-${last}`}>
       <button type="button" className="lc-open" onClick={() => onOpen(e)} title="Open this frame">
         <span className="lc-line">
           <b className="lc-frame">{e.frame.toLocaleString()}</b>
           {e.flies.map((f) => <span key={f} className="lc-fly" title={`Local identity ${f}`}><span className="qc-swatch" style={{ background: labelColor(String(f)) }} />{f}</span>)}
           <span className="lc-effect" title={tip}>{label}</span>
+          <span className="qc-muted" title="The saved frames of this place: opened as a scene of these frames only (F / D stay in it)">{place.length === 1 ? 'frame' : `frames ${place.start.toLocaleString()}–${last.toLocaleString()}`}{place.cut ? ' (first 5,000)' : ''}</span>
           {e.doubtful && <span className="lc-doubt" title={e.doubtful}>doubtful</span>}
           <span className="qc-muted">chunk {e.chunk}{e.clock != null ? ` · ${ztOf(e.clock, zt0)}` : ''}</span>
         </span>
@@ -64,7 +68,7 @@ function Entry({ e, zt0, labelColor, current, onOpen, onFine }) {
   );
 }
 
-export default function LabelCheck({ experiment, request, zt, zt0, labelColor, unsaved, settle, onOpenFrame, onIntegrate, onClose, onOpenChange }) {
+export default function LabelCheck({ experiment, request, zt, zt0, labelColor, unsaved, settle, onOpenFrame, onOpenPlace, placeOf, onLeavePlace, onIntegrate, onClose, onOpenChange }) {
   const { log } = useConsole();
   const { mode } = request;
   const [state, setState] = useState({ phase: 'running', progress: 0 });     // running | failed | done
@@ -123,7 +127,8 @@ export default function LabelCheck({ experiment, request, zt, zt0, labelColor, u
   const fine = entries.filter((e) => e.fine);
   const order = [...inside, ...outside];
 
-  const open = (e) => { if (onOpenFrame(e.frame)) { setAt(e.sig); setLast(e.sig); } };
+  // a place opens as a temporary scene of its frames when the tab offers it (onOpenPlace), else only its frame
+  const open = (e) => { if (onOpenPlace ? onOpenPlace(e) : onOpenFrame(e.frame)) { setAt(e.sig); setLast(e.sig); } };
   const mark = (e, value) => {
     api.post('/api/annotate/label_check/fine', { experiment, sig: e.sig, fine: value })
       .then((r) => { const d = unwrap(r.data); setResult((x) => x && ({ ...x, entries: x.entries.map((q) => (q.sig === e.sig ? { ...q, fine: d.fine } : q)) })); })
@@ -143,7 +148,7 @@ export default function LabelCheck({ experiment, request, zt, zt0, labelColor, u
           {e && e.until !== e.frame && <button type="button" onMouseDown={(ev) => ev.preventDefault()} onClick={() => onOpenFrame(e.until)} title="Last frame of this place">End {e.until.toLocaleString()}</button>}
           {e && e.before !== e.frame && <button type="button" onMouseDown={(ev) => ev.preventDefault()} onClick={() => onOpenFrame(e.before)} title="Last frame before it">Before {e.before.toLocaleString()}</button>}
           {e && !e.fine && <button type="button" onMouseDown={(ev) => ev.preventDefault()} onClick={() => mark(e, true)} title="It is right as it is: not listed again until the boxes of these flies change there">Fine</button>}
-          <button type="button" onMouseDown={(ev) => ev.preventDefault()} data-action="label-check-back" onClick={() => { setAt(null); check(false, false); }}
+          <button type="button" onMouseDown={(ev) => ev.preventDefault()} data-action="label-check-back" onClick={() => { setAt(null); onLeavePlace?.(); check(false, false); }}
                   title="The list, checked again with what was saved since">Back to the list</button>
           <button type="button" className="lc-bar-close" onMouseDown={(ev) => ev.preventDefault()} onClick={onClose} title="Close" aria-label="Close">✕</button>
         </div>
@@ -154,7 +159,7 @@ export default function LabelCheck({ experiment, request, zt, zt0, labelColor, u
 
   const running = state.phase === 'running';
   const failed = state.phase === 'failed';
-  const list = (items) => <ul className="lc-list">{items.map((e) => <Entry key={e.sig} e={e} zt0={zt0} labelColor={labelColor} current={e.sig === last} onOpen={open} onFine={mark} />)}</ul>;
+  const list = (items) => <ul className="lc-list">{items.map((e) => <Entry key={e.sig} e={e} zt0={zt0} labelColor={labelColor} current={e.sig === last} onOpen={open} onFine={mark} placeOf={placeOf} />)}</ul>;
   const ranged = result?.range;
   return (
     <div className="ae-overlay lc-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>

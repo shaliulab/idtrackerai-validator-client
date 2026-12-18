@@ -23,6 +23,7 @@ import AcceptEasy from './AcceptEasy';
 import LabelCheck from './LabelCheck';
 import ConflictVideo from './ConflictVideo';
 import { noteLabel, sessionLabel } from './carryLabels';
+import { TEMP_K, tempSceneOf, stepInside } from './tempScene';
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const errorOf = (err) => err.response?.data?.error || (err.code === 'ERR_NETWORK' ? 'the server could not be reached'
@@ -1422,7 +1423,15 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     if (picked && fn >= picked.start && fn < picked.start + picked.length) return picked;
     return scenes.find((s) => fn >= s.start && fn < s.start + s.length);
   }, [scenes, sceneK]);
-  const currentScene = current != null ? sceneOf(current) : null;
+  // a Check labels finding opened from its list (LabelCheck.js): a temporary scene of exactly its frames (the frame before
+  // the change to its last wrong frame, `TEMP_SCENE_MAX` at most) that F / D and Shift+F / Shift+D stay in until "Back to
+  // scenes" (or the bar's ✕, another scene picked, another experiment). k = TEMP_K: no scene of the list
+  const [tempScene, setTempScene] = useState(null);
+  useEffect(() => { setTempScene(null); }, [info?.experiment]);
+  const tempPlace = useMemo(() => (tempScene ? { ...tempScene, k: TEMP_K, temp: true, reason: 'Check labels' } : null), [tempScene]);
+  // the scene F / D walk in: the temporary one while it holds the frame, else the list's
+  const placeOf = useCallback((fn) => (tempPlace && fn >= tempPlace.start && fn < tempPlace.start + tempPlace.length ? tempPlace : sceneOf(fn)), [tempPlace, sceneOf]);
+  const currentScene = current != null ? placeOf(current) : null;
   useEffect(() => { if (currentScene) worked.current.add(currentScene.k); }, [currentScene]);
   useEffect(() => { if (packRef.current && current != null && Number.isFinite(chunkOf(current))) packRef.current.at = chunkOf(current); }, [current, chunkOf, info]);
 
@@ -2089,12 +2098,27 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     const scene = scenes.find((s) => fn >= s.start && fn < s.start + s.length);
     goRef.current(fn, scene ? scene.k : null);
   }, [request, info, scenes]);
-  const pick = useCallback((sc) => goRef.current(sc.start, sc.k), []);
+  const pick = useCallback((sc) => { setTempScene(null); goRef.current(sc.start, sc.k); }, []);
+  // a Check labels finding: its frames become the temporary scene, opened at the frame of the change
+  const placeOfFinding = useCallback((e) => tempSceneOf(e, annotated), [annotated]);
+  const openPlace = useCallback((e) => {
+    const place = placeOfFinding(e);
+    if (!goRef.current(place.frame, null)) return false;
+    setTempScene(place);
+    return true;
+  }, [placeOfFinding]);
 
   const stepFrame = useCallback((d) => {
     if (current == null) { if (shownScenes.length) go(shownScenes[0].start, shownScenes[0].k); return; }
-    const s = sceneOf(current);
+    const s = placeOf(current);
     if (s) {
+      if (s.temp) {
+        const inside = stepInside(s, current, d);
+        if (inside != null) { go(inside); return; }
+        const text = `${d > 0 ? 'Last' : 'First'} frame of the Check labels scene: “Back to scenes” leaves it`;
+        log('info', text); setFlash({ level: 'info', text, t: Date.now() });
+        return;
+      }
       const target = current + d;
       if (target >= s.start && target < s.start + s.length) { go(target); return; }
       const i = shownScenes.findIndex((x) => x.k === s.k);
@@ -2105,9 +2129,11 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       return;
     }
     go(current + d);
-  }, [current, sceneOf, shownScenes, scenes, go, log]);
+  }, [current, placeOf, shownScenes, scenes, go, log]);
 
   const stepScene = useCallback((d) => {
+    const t = current != null ? placeOf(current) : null;
+    if (t?.temp) { go(stepInside(t, current, d, true)); return; }    // its last / first frame: it is the only scene
     const list = shownScenes;
     if (!list.length) return;
     let j;
@@ -2122,7 +2148,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       }
     }
     if (j >= 0 && j < list.length) go(list[j].start, list[j].k);
-  }, [shownScenes, current, sceneOf, go]);
+  }, [shownScenes, current, sceneOf, placeOf, go]);
 
   // what the copy keys and Save all did, also shown on the frame for a few seconds (the console may be folded or scrolled up)
   const [flash, setFlash] = useState(null);
@@ -2613,16 +2639,17 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
 
   // the frame ← / → would open from fn (across scenes, as stepFrame)
   const neighbour = useCallback((fn, d) => {
-    const s = sceneOf(fn);
+    const s = placeOf(fn);
     if (!s) return fn + d;
     if (fn + d >= s.start && fn + d < s.start + s.length) return fn + d;
+    if (s.temp) return null;
     let list = shownScenes;
     let i = list.findIndex((x) => x.k === s.k);
     if (i < 0) { list = scenes; i = list.findIndex((x) => x.k === s.k); }
     const j = i + (d > 0 ? 1 : -1);
     if (j < 0 || j >= list.length) return null;
     return d > 0 ? list[j].start : list[j].start + list[j].length - 1;
-  }, [sceneOf, shownScenes, scenes]);
+  }, [placeOf, shownScenes, scenes]);
 
   // load ahead: the next PREFETCH_AHEAD frames, the PREFETCH_BEHIND before, the next / previous flagged frames
   const prefetchPlan = useRef({ image: [], data: [] });
@@ -3222,6 +3249,22 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
               </div>
             </div>
           )}
+          {tempScene && (
+            <div className="bx-temp-scene" role="status" data-temp-scene={`${tempScene.start}-${tempScene.start + tempScene.length - 1}`}>
+              <div>
+                <b>Check labels scene</b>: frame{tempScene.length === 1 ? ` ${tempScene.start.toLocaleString()}` : `s ${tempScene.start.toLocaleString()}–${(tempScene.start + tempScene.length - 1).toLocaleString()}`}
+                {tempScene.flies?.length ? ` · flies ${tempScene.flies.join(', ')}` : ''}
+                {current != null && (current < tempScene.start || current >= tempScene.start + tempScene.length) ? ' · the frame open is outside it' : ''}
+              </div>
+              <div className="qc-muted">F / D step inside it, Shift+F / Shift+D go to its last / first frame. The scenes below are kept as they were.</div>
+              <div className="bx-temp-actions">
+                {current != null && (current < tempScene.start || current >= tempScene.start + tempScene.length)
+                  && <button onClick={() => go(tempScene.frame ?? tempScene.start)}>Open it again</button>}
+                <button className="btn-primary" data-action="temp-scene-back" onClick={() => setTempScene(null)}
+                        title="Leave the Check labels scene: F / D walk the scenes of the list again">← Back to scenes</button>
+              </div>
+            </div>
+          )}
           <SceneList scenes={shownScenes} currentK={currentScene?.k} onPick={pick} zt0={zt0} />
           {(info?.problems || info?.checks || info?.lasting_swaps?.validated || info?.lasting_swaps?.result || info?.label_check_from
             || (info?.exchange?.role === 'publisher' && info?.label_check_last)) && (
@@ -3324,7 +3367,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                 {edits.current.get(current) && edits.current.get(current).kind !== 'failed' && (edits.current.get(current).kind === 'copy'
                   ? <span className="bx-source bx-source-carried" title="Boxes of a region copied forward from an earlier frame (C): saved when you leave this frame">region from frame {edits.current.get(current).from}</span>
                   : !frame?.saved && <span className="bx-source bx-source-carried" title="Labels carried from an earlier frame: saved when you leave this frame">labels from frame {edits.current.get(current).from}</span>)}
-                <span className="ov-count"> · chunk {frame?.chunk ?? '…'}{currentScene ? ` · scene ${currentScene.start.toLocaleString()} (${current - currentScene.start + 1} of ${currentScene.length})` : ''}</span>
+                <span className="ov-count"> · chunk {frame?.chunk ?? '…'}{currentScene ? ` · ${currentScene.temp ? 'Check labels scene' : 'scene'} ${currentScene.start.toLocaleString()} (${current - currentScene.start + 1} of ${currentScene.length})` : ''}</span>
                 <span className="ov-count" title="Zeitgeber time of this frame: hours since ZT0 of the first day (as the ZT range of Integrate)">
                   {' · '}{frame?.clock != null ? fmtZt(frame.clock / 3600 - zt0) : 'ZT …'}
                 </span>
@@ -3376,8 +3419,9 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
               <LabelCheck experiment={currentExperiment} request={labelCheck} zt={zt} zt0={zt0} labelColor={labelColor}
                           unsaved={Boolean(dirty) || edits.current.size > 0} settle={() => queue.current}
                           onOpenFrame={(fn) => go(fn, scenes.find((x) => fn >= x.start && fn < x.start + x.length)?.k)}
-                          onIntegrate={() => { setLabelCheck(null); integrate('integrate'); }}
-                          onClose={() => setLabelCheck(null)} onOpenChange={(v) => { labelCheckOpen.current = v; }} />
+                          onOpenPlace={openPlace} placeOf={placeOfFinding} onLeavePlace={() => setTempScene(null)}
+                          onIntegrate={() => { setLabelCheck(null); setTempScene(null); integrate('integrate'); }}
+                          onClose={() => { setLabelCheck(null); setTempScene(null); }} onOpenChange={(v) => { labelCheckOpen.current = v; }} />
             )}
             {skippedShown && holds.current.length > 0 && (
               <div className="bx-skipped" role="status" data-annotate-skipped ref={skippedEl}>
