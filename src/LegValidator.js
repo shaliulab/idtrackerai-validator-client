@@ -7,7 +7,9 @@
 // every fly's (same size and seed = same queue, so a review can be continued later). The selections "counted movements" sample the
 // events the classifier counts as real movements (leg_movements_per_fly.py, model/movements.csv), all, near another fly or away from
 // others; for those a review also says whether the moving leg touches the other fly (keys t / g / o / x) and, separately, whether
-// the other fly touches the focal fly (touched by partner, keys p / Shift+P).
+// the other fly touches the focal fly (touched by partner, keys p / Shift+P). "body" (body_movement: still / jolt / moves_away,
+// keys s / j / m) says whether the focal fly's body moves during the shaded window: a pure rejection (only the leg) or an arousal
+// reaction (it jolts, or walks / flies off). The keys line under the table folds (fh-legs-keys).
 //
 // The leg-kick classifier's calls (model/gui_predictions.csv, /api/legs/predictions; optional): rejection (p_middle), touch
 // (p_touch) and side, each with ✓ / ✗ against the saved review (the server compares: leg_validation.compare_predictions, and
@@ -55,6 +57,13 @@ const PARTNER = [
   { id: 'yes', key: 'p', label: 'yes', title: 'the other fly touches the focal fly (walks into it, its legs land on it...)', color: '#CC79A7' },
   { id: 'no', key: 'P', label: 'no', title: 'the other fly does not touch the focal fly', color: '#56B4E9' },
 ];
+// does the focal fly's body move during the shaded window? (keys s / j / m; movement just before / after it goes in the notes)
+const BODY = [
+  { id: 'still', key: 's', label: 'still', title: 'only the leg moves: the body stays where it is', color: '#009E73' },
+  { id: 'jolt', key: 'j', label: 'jolt', title: 'the body shifts or pushes, but the fly stays in place', color: '#E69F00' },
+  { id: 'moves_away', key: 'm', label: 'moves away', title: 'the fly walks off, runs, flies or jumps', color: '#D55E00' },
+];
+const BODY_HINT = 'in the shaded window only: movement just before or after it goes in the note';
 const SELECTIONS = [
   { id: 'all', label: 'all events' },
   { id: 'immobile', label: 'while immobile' },
@@ -150,6 +159,7 @@ const SORT_COLUMNS = {
   leg_seen: ['text', (e) => text(e.which_leg)],
   touches: ['text', (e) => text(TOUCHES.find((tc) => tc.id === e.touches)?.label)],
   partner: ['text', (e) => text(e.touched_by_partner)],
+  body: ['text', (e) => text(BODY.find((b) => b.id === e.body_movement)?.label)],
   model: ['num', modelValue],
   notes: ['text', (e) => text(e.notes?.trim())],
   det: ['text', (e) => text(e.detector_version)],
@@ -351,6 +361,8 @@ export default function LegValidator({ active }) {
   const [sort, setSort] = useState(() => stored('fh-legs-sort', null));   // {key, dir} or null = the selection's order
   useEffect(() => store('fh-legs-sort', sort), [sort]);
   useEffect(() => store('fh-legs-show-pred', showPred), [showPred]);
+  const [showKeys, setShowKeys] = useState(() => stored('fh-legs-keys', true));   // the keys line under the table
+  useEffect(() => store('fh-legs-keys', showKeys), [showKeys]);
   useEffect(() => store('fh-legs-disagree', disagree), [disagree]);
   useEffect(() => store('fh-legs-source', source), [source]);
   useEffect(() => store('fh-legs-which', which), [which]);
@@ -504,7 +516,7 @@ export default function LegValidator({ active }) {
       const { data } = await api.post(`${API}/annotate`, {
         fly: e.fly, event: e.event, start: e.start, end: e.end, leg: e.leg,
         verdict: next.verdict, which_leg: next.which_leg, touches: next.touches,
-        touched_by_partner: next.touched_by_partner, notes: next.notes,
+        touched_by_partner: next.touched_by_partner, body_movement: next.body_movement, notes: next.notes,
       });
       // the model's marks against the review just saved (the server compares)
       const answer = unwrap(data);
@@ -561,6 +573,10 @@ export default function LegValidator({ active }) {
     if (event) save(event, { touched_by_partner: event.touched_by_partner === t ? null : t });
   }, [event, save]);
 
+  const setBody = useCallback((b) => {
+    if (event) save(event, { body_movement: event.body_movement === b ? null : b });
+  }, [event, save]);
+
   // ── keyboard ──
   useEffect(() => {
     if (!active) return undefined;
@@ -574,8 +590,10 @@ export default function LegValidator({ active }) {
       if (w) { e.preventDefault(); setWhichLeg(w.id); return; }
       const tc = TOUCHES.find((x) => x.key === e.key.toLowerCase());
       if (tc) { e.preventDefault(); setTouches(tc.id); return; }
+      const bd = BODY.find((x) => x.key === e.key.toLowerCase());
+      if (bd) { e.preventDefault(); setBody(bd.id); return; }
       if (e.key === '0' || e.key === 'Backspace' || e.key === 'Delete') {
-        e.preventDefault(); if (event) save(event, { verdict: null, which_leg: null, touches: null, touched_by_partner: null, notes: '' }); return;
+        e.preventDefault(); if (event) save(event, { verdict: null, which_leg: null, touches: null, touched_by_partner: null, body_movement: null, notes: '' }); return;
       }
       if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); go(pos + 1); return; }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); go(pos - 1); return; }
@@ -590,7 +608,7 @@ export default function LegValidator({ active }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [active, event, pos, go, nextUnreviewed, setVerdict, setWhichLeg, setTouches, setPartner, save, startLoop]);
+  }, [active, event, pos, go, nextUnreviewed, setVerdict, setWhichLeg, setTouches, setPartner, setBody, save, startLoop]);
 
   // ── the rows in view (long queues only: VIRTUAL_MIN) ──
   const theadRef = useRef(null);
@@ -859,6 +877,22 @@ export default function LegValidator({ active }) {
                 );
               })}
             </span>
+            <span className="pe-group" style={{ flexWrap: 'wrap' }} data-legs-body={event?.body_movement || ''}>
+              <span title={`does the focal fly's body move? ${BODY_HINT}`}>body</span>
+              {event && BODY.map((bd) => {
+                const on = event.body_movement === bd.id;
+                return (
+                  <button key={bd.id} onClick={() => setBody(bd.id)} title={`${bd.title} (${bd.key})`}
+                          data-action={`legs-body-${bd.id}`} aria-pressed={on}
+                          style={{ fontWeight: on ? 'bold' : 'normal', background: on ? bd.color : 'var(--btn-bg)',
+                                   color: on ? '#000' : 'var(--text)',
+                                   border: on ? '2px solid var(--text)' : '1px solid var(--border-strong)' }}>
+                    <span className="leg-key">{bd.key}</span>{bd.label}
+                  </button>
+                );
+              })}
+              <small className="leg-hint" title={BODY_HINT} data-legs-body-hint>shaded window only · just before / after → note</small>
+            </span>
             <span className="pe-group" style={{ flex: 1, minWidth: 200 }}>
               notes
               <input type="text" value={notesDraft} style={{ flex: 1 }} disabled={!event}
@@ -901,6 +935,7 @@ export default function LegValidator({ active }) {
                 {sortTh('leg_seen', 'leg seen')}
                 {sortTh('touches', 'touches')}
                 {sortTh('partner', 'touched by partner', 'the other fly touches the focal fly')}
+                {sortTh('body', 'body', "the focal fly's body during the shaded window: still / jolt / moves away")}
                 {predInfo?.available && sortTh('model', 'model', "the classifier's calls against the review: ✓ all agree, ✗ the calls that disagree (· nothing compared); before a review p_middle, only with 'show model before review'; sorted: unreviewed by p, then ·, ✓, ✗ (most disagreeing calls last)")}
                 {sortTh('notes', 'notes')}
               </tr>
@@ -940,6 +975,7 @@ export default function LegValidator({ active }) {
                   <td>{e.which_leg || ''}</td>
                   <td>{TOUCHES.find((tc) => tc.id === e.touches)?.label || ''}</td>
                   <td>{e.touched_by_partner || ''}</td>
+                  <td>{BODY.find((bd) => bd.id === e.body_movement)?.label || ''}</td>
                   {predInfo?.available && <td>{modelCell(e)}</td>}
                   <td style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.notes}</td>
                 </tr>
@@ -948,12 +984,19 @@ export default function LegValidator({ active }) {
             </tbody>
           </table>
         </div>
-        <div className="pe-keys">
-          keys: <b>1–7</b> verdict (same key again clears it) · <b>l</b>/<b>r</b>/<b>b</b> leg seen: left / right / both ·{' '}
+        <div className="pe-keys" data-legs-keys={showKeys ? 'shown' : 'hidden'}>
+          <button className="leg-keys-toggle" onClick={() => setShowKeys((v) => !v)} data-action="legs-keys-toggle"
+                  title={showKeys ? 'hide the keyboard shortcuts' : 'show the keyboard shortcuts'}>
+            {showKeys ? '▾' : '▸'} keys
+          </button>
+          {showKeys && <>
+          {' '}<b>1–7</b> verdict (same key again clears it) · <b>l</b>/<b>r</b>/<b>b</b> leg seen: left / right / both ·{' '}
           <b>t</b>/<b>g</b>/<b>o</b>/<b>x</b> the moving leg touches the other fly / grazes / does not / no other fly ·{' '}
           <b>p</b>/<b>Shift+P</b> the other fly touches the focal fly / does not ·{' '}
+          <b>s</b>/<b>j</b>/<b>m</b> body (shaded window): still / jolt / moves away ·{' '}
           <b>0</b>/<b>Backspace</b> clear the review · <b>←/→</b> events · <b>n</b>/<b>Shift+n</b> next / previous unreviewed ·{' '}
           <b>Space</b> play/pause · <b>Enter</b> replay · click the trace to seek
+          </>}
         </div>
       </section>
     </div>

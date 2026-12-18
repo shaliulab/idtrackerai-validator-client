@@ -530,7 +530,10 @@ export default function HelpTab() {
               it</i>, or there is <i>no other fly</i> in the clip (the event line says which fly was near, and the classifier's
               probability, unless the detector's call is hidden); separately, whether the <i>other fly touches the focal fly</i>
               (any part of it, during the movement or the second before: an event can be "does not touch" and "touched by partner");
-              notes.
+              <i>body</i>: whether the focal fly's body moves during the shaded window, <i>still</i> (only the leg moves: a pure
+              rejection, key <b>s</b>), <i>jolt</i> (the body shifts or pushes but the fly stays in place, <b>j</b>) or{' '}
+              <i>moves away</i> (it walks off, runs, flies or jumps, <b>m</b>); movement just before or after the window goes in the
+              notes; notes. The keys line under the table folds with its <i>keys</i> button.
               Every change is saved at once (<code>leg_annotations.db</code>, next to the PE annotations), with your user name.
             </li>
             <li>

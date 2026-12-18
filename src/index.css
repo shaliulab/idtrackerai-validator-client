@@ -1335,6 +1335,8 @@ button[data-action=next-uncertain] { white-space: nowrap; }
 .leg-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .leg-verdict { border-radius: 4px; cursor: pointer; }
 .leg-key { display: inline-block; min-width: 10px; margin-right: 4px; font-size: 10px; opacity: 0.7; font-family: monospace; }
+.leg-hint { flex-basis: 100%; font-size: 11px; color: var(--subtext); font-style: italic; }
+.leg-keys-toggle { padding: 0 6px; font-size: 11px; min-height: 0; background: none; border: none; color: var(--subtext); cursor: pointer; }
 .leg-chip { display: inline-block; padding: 1px 6px; border-radius: 4px; color: #000; font-size: 12px; }
 .leg-export { font-size: 13px; color: var(--accent); text-decoration: none; }
 .leg-unclean { color: var(--subtext); font-style: italic; }
