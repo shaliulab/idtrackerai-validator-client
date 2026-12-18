@@ -1577,3 +1577,5 @@ button[data-action=next-uncertain] { white-space: nowrap; }
 .bx-problems-list tr[data-label-finding] td { border-bottom: none; }
 .bx-problems-list tr.bx-finding-what td { white-space: normal; font-size: 12px; line-height: 1.35; padding-top: 0; cursor: pointer; }
 .bx-problems-list tr.bx-finding-what.bx-seen-row td { opacity: 0.45; }
+.bx-elsewhere { font-size: 12px; color: var(--subtext); align-self: center; }
+.bx-elsewhere a { color: inherit; text-decoration: underline; }
