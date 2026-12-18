@@ -1235,7 +1235,9 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const [jump, setJump] = useState('');
   const [zt, setZt] = useState({ start: '', end: '' });
   const [onlyAnnotated, setOnlyAnnotated] = useState(false);   // integrate first..last saved frame instead of all tracking
-  const [integrating, setIntegrating] = useState(null);       // running integrate / save job
+  // running integrate / save jobs started here, per experiment: {experiment: job}. Each experiment has its own
+  // (the server runs one per experiment), so the panel shows Stop only for the loaded experiment's
+  const [integrating, setIntegrating] = useState({});
   const [rootEl, setRootEl] = useState(null);
   const [stageEl, setStageEl] = useState(null);
   const [full, setFull] = useState(false);
@@ -2912,11 +2914,17 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       allow = allow || Boolean(conflicts);
       allowDrop = allowDrop || Boolean(lost);
     }
-    api.post('/api/annotate/integrate', { mode, ...range, range: onlyAnnotated ? 'annotated' : 'tracked',
+    const experiment = currentExperiment;
+    const done = () => setIntegrating((old) => {
+      if (!(experiment in old)) return old;
+      const { [experiment]: _, ...rest } = old;
+      return rest;
+    });
+    api.post('/api/annotate/integrate', { experiment, mode, ...range, range: onlyAnnotated ? 'annotated' : 'tracked',
                                           allow_fragment_identity_conflicts: allow, allow_drop: allowDrop })
-      .then((r) => { const job = unwrap(r.data); setIntegrating(job); return trackJob(job); })
+      .then((r) => { const job = unwrap(r.data); setIntegrating((old) => ({ ...old, [experiment]: job })); return trackJob(job); })
       .then((job) => {
-        setIntegrating(null);
+        done();
         if (!job) return;
         const res = job.result;
         if (res?.stopped) log('warning', `${res.command}: stopped`);
@@ -2929,7 +2937,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         fetchInfo();
       })
       .catch((err) => {
-        setIntegrating(null);
+        done();
         // the server found frames that would be lost (the tables changed since the plan was read): ask again
         const drop = err?.response?.status === 409 ? err.response.data?.drop : null;
         if (mode === 'save' && drop?.lost) {
@@ -2940,7 +2948,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         }
         log('error', `${mode === 'save' ? 'Write validated tables' : 'Integrate'}: ${errorOf(err)}`);
       });
-  }, [zt, zt0, onlyAnnotated, trackJob, log, fetchInfo, info?.checks]);
+  }, [zt, zt0, onlyAnnotated, trackJob, log, fetchInfo, info?.checks, currentExperiment]);
 
   // the search for lasting swaps (after Write validated tables, or its button): followed in the console, then the info again
   const [lastingStarting, setLastingStarting] = useState(false);
@@ -3007,14 +3015,37 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   }, [active, boundariesPending, easyPending, info, fetchInfo, fetchEasy]);
 
   // an integration started before this page was loaded (the console follows it again)
-  const runningIntegration = integrating || info?.integrating || null;
+  // only the loaded experiment's: another experiment's integration runs on its own (one per experiment)
+  const infoIsCurrent = !!info && info.forExperiment === currentExperiment;
+  const runningIntegration = integrating[currentExperiment] || (infoIsCurrent ? info.integrating : null) || null;
+  const [endedElsewhere, setEndedElsewhere] = useState(() => new Set());   // job ids seen ended since the info
+  const integrationsElsewhere = (infoIsCurrent ? info.integrating_elsewhere || [] : [])
+    .filter((e) => e.experiment !== currentExperiment && !endedElsewhere.has(e.job?.id));
+  const elsewhereIds = integrationsElsewhere.map((e) => e.job?.id).filter(Boolean).join(',');
+  useEffect(() => {      // the note goes when those jobs end (the scenes answer is too big to ask again for that)
+    if (!active || !elsewhereIds) return undefined;
+    const timer = setInterval(() => {
+      elsewhereIds.split(',').forEach((id) => api.get(`/api/jobs/${id}`)
+        .then((r) => { if (unwrap(r.data)?.status !== 'running') setEndedElsewhere((old) => new Set(old).add(id)); })
+        .catch((err) => { if (err?.response?.status === 404) setEndedElsewhere((old) => new Set(old).add(id)); }));
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [active, elsewhereIds]);
   const stopIntegration = useCallback(() => {
-    if (!window.confirm('Stop the running integration? Nothing is written; run Integrate again when ready.')) return;
-    api.post('/api/annotate/integrate/stop')
-      .then(() => log('info', 'Integration stopped'))
+    const experiment = currentExperiment;
+    if (!window.confirm(`Stop the running integration of ${experiment}? Nothing is written; run Integrate again when ready.`)) return;
+    // the info is read again once the job has ended (read at once, it still says running: Stop stayed)
+    const ended = async (id) => {
+      for (let i = 0; id && i < 60; i++) {
+        try { if (unwrap((await api.get(`/api/jobs/${id}`)).data)?.status !== 'running') return; } catch { return; }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    };
+    api.post('/api/annotate/integrate/stop', { experiment })
+      .then((r) => { log('info', `Integration of ${experiment} stopped`); return ended(unwrap(r.data)?.stopped); })
       .catch((err) => log('error', `Stop integration: ${errorOf(err)}`))
-      .finally(() => { setIntegrating(null); fetchInfo(); });
-  }, [log, fetchInfo]);
+      .finally(() => fetchInfo());
+  }, [log, fetchInfo, currentExperiment]);
 
   // 60: the toolbar; the queue card's height and the 12 px gap under it
   const mainHeight = full ? null : fillHeight ? Math.max(320, fillHeight - 60 - (queueEl ? queueSize.height + 12 : 0)) : 640;
@@ -3168,6 +3199,20 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                 title="Run save-human-annotations: replace the database's _VAL tables with the last integration of the ZT range (frames outside it are dropped; asked first when frames now in the tables would be lost)">
           Write validated tables…
         </button>
+        {integrationsElsewhere.length > 0 && (
+          <span className="bx-elsewhere" data-integrating-elsewhere={integrationsElsewhere.map((e) => e.experiment).join(',')}
+                title="Each experiment has its own integration: these go on whatever you do here">
+            Also running: {integrationsElsewhere.map((e, i) => (
+              <React.Fragment key={e.experiment}>
+                {i > 0 && ', '}
+                <a href="#" onClick={(ev) => { ev.preventDefault(); onOpenExperiment?.(e.experiment); }}
+                   title={`${e.job?.title || 'Integration'}: open ${e.experiment} in this tab`}>
+                  {e.experiment}
+                </a>
+              </React.Fragment>
+            ))}
+          </span>
+        )}
         </>)}
       </div>}
 
