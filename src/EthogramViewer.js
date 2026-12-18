@@ -13,7 +13,8 @@
 // The fly's leg events (LegEvents.js) are keypoints on the ethogram; the switcher above it (◀ ▶, keys , and .; filters; Supercut)
 // jumps the ethogram and the movie to one; with "Event card" on it then plays in place of the movie, looped over the event as in the
 // Leg movements tab, with its predictions. Above the video, three lights give the calls of the event at the cursor (LegIndicators);
-// under the strip, the calls' confidence; under that, the fly's PE bursts and bouts (/api/pe/bouts, the PE tab's data; "PE").
+// under the strip, the calls' confidence; under that, the flight classifier's airborne / tumbling calls (FlightEvents.js, "Flight":
+// hover for the details, ◀ ▶ / F, Shift+F step through them), then the fly's PE bursts and bouts (/api/pe/bouts, the PE tab's data; "PE").
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Hls from 'hls.js/light';
@@ -25,6 +26,7 @@ import EthogramTrack, { prepareTrack, clampView, formatClock, MIN_VIEW_WIDTH } f
 import DegLabels from './DegLabels';
 import { MovieBar, MoviePanel } from './EthogramMovie';
 import { LegEventBar, LegEventPanel, LegIndicators, useLegEvents } from './LegEvents';
+import { FlightEventBar, useFlightEvents } from './FlightEvents';
 
 const API = '/api/ethogram';
 
@@ -144,6 +146,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
   const hasMovie = Boolean(properties?.has_movie);
   const legs = useLegEvents({ fly, active, clock: track?.clock ?? null });
   const legOpen = legs.panel;                              // the event card is up (in place of the movie)
+  const flight = useFlightEvents({ fly, active, clock: track?.clock ?? null });
 
   const flyIndex = flies.findIndex((f) => f.fly === fly);
   const step = useCallback((delta) => {
@@ -313,6 +316,13 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
     if (legs.card || legs.autoplay) setMadeMovie(null);   // card closed: the movie shown (HLS or made) goes to the event
     if (e.t != null) seek(e.t, { center: !(e.t >= viewRef.current[0] && e.t <= viewRef.current[1]) });
   }, [legs.setOpenKey, legs.card, legs.autoplay, seek]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // ── Flight: going to an event selects it and moves the cursor and the movie there (a leg event's card gives way to the movie) ──
+  const openFlightEvent = useCallback((e) => {
+    if (!e) return;
+    flight.setSelKey(e.key);
+    if (legs.panel) { legs.setAutoplay(false); legs.setOpenKey(null); }
+    if (e.t != null) seek(e.t, { center: !(e.t >= viewRef.current[0] && e.t <= viewRef.current[1]) });
+  }, [flight.setSelKey, legs.panel, legs.setAutoplay, legs.setOpenKey, seek]);   // eslint-disable-line react-hooks/exhaustive-deps
   const legCursor = useCallback((zt) => {
     if (track?.clock) seek(track.clock.toMovie(zt), { fromVideo: true });
   }, [track, seek]);
@@ -769,6 +779,7 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
       )}
 
       {track && <LegEventBar legs={legs} cursorT={cursorT} onOpen={openLegEvent} active={active} />}
+      {track && <FlightEventBar flight={flight} cursorT={cursorT} onOpen={openFlightEvent} active={active} />}
 
       {track && (
         <MovieBar
@@ -861,12 +872,16 @@ export default function EthogramViewer({ flies, request, animalMetadata, active,
               onLegEvent={openLegEvent}
               legConf={legs.confLanes}
               pe={pe}
+              flightEvents={flight.keypoints}
+              flightOpen={flight.here(cursorT)?.key ?? null}
+              onFlightEvent={openFlightEvent}
             />
             <div className="eth-keys">
               Wheel: zoom · Shift+wheel or drag: pan · click: move the cursor · double click: zoom in ·
               drag on <i>Whole recording</i>: move the window · ◀ ▶ per behavior: previous / next bout ·
               <b> ←/→</b> cursor · <b>+/−</b> zoom · <b>Space</b> play/pause · <b>↑/↓</b> fly ·
-              <b> , / .</b> previous / next leg event · <b>a</b> supercut
+              <b> , / .</b> previous / next leg event · <b>a</b> supercut ·
+              <b> F / Shift+F</b> next / previous flight call
             </div>
           </div>
         </div>

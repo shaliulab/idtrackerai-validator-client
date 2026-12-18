@@ -168,6 +168,8 @@ const SHORTCUTS = [
     [<><Key>,</Key> / <Key>.</Key></>, 'Previous / next leg event (of the ones shown: filters): the cursor and the movie go there; with Event card on it plays in place of the movie. Also in the Leg events tab'],
     [<Key>a</Key>, 'Supercut on / off: the leg events one after the other, fast-forwarding between them'],
     ['Click on the Leg events strip', 'Play that leg event'],
+    [<><Key>F</Key> / <Key>Shift</Key>+<Key>F</Key></>, 'Next / previous flight call (airborne by default; the Flight bar\'s select: tumbling, or both)'],
+    ['Click on the Flight lane', 'Go to that flight call (its details in the Flight bar)'],
   ]],
 ];
 
@@ -730,6 +732,29 @@ export default function HelpTab() {
             <li>
               <b>▶▶ Supercut</b> (<Key>a</Key>) plays the events shown one after the other, each once, and fast-forwards
               between them (120×, at most 2.5 s): the cursor sweeps the ethogram to the next one.
+            </li>
+          </ul>
+
+          <h3>Flight</h3>
+          <ul>
+            <li>
+              The <i>Flight</i> lane under the leg events shows the flight classifier&apos;s calls of the fly&apos;s flight
+              candidates (<code>predictions_all12X.csv</code>, the 12X recordings with pose and FlyHostel2_18X_2026-12-02):{' '}
+              <b style={{ color: '#0072B2' }}>blue</b> = airborne (flight or jump),{' '}
+              <b style={{ color: '#D55E00' }}>vermillion</b> = tumbling (slips while climbing the glass); rest calls are
+              hidden, except those labelled in the Flight tab (hollow grey). A dot on top = labelled in the Flight tab. Blue
+              ticks on <i>Whole recording</i> show the airborne calls.
+            </li>
+            <li>
+              Hover a mark for the call, p airborne / p tumbling / p rest, start – end (ZT, to the hundredth of a second),
+              the candidate type and the owner&apos;s label (&quot;p out of fold&quot;: labelled before the predictions were
+              written, so the model did not see it when predicting it). A click (a tap on a phone) moves the cursor and the
+              movie there and the bar above the ethogram gives the same details.
+            </li>
+            <li>
+              ◀ ▶ in the <i>Flight</i> bar (<Key>Shift</Key>+<Key>F</Key> / <Key>F</Key>) go to the previous / next
+              airborne call; the select next to them steps through tumbling calls, or both, instead. The box <i>Flight</i>{' '}
+              hides the lane.
             </li>
           </ul>
 

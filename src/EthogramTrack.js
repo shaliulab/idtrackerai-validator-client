@@ -12,11 +12,14 @@
 //
 // Below the rows, the fly's leg events as keypoints (LegEvents.js: colour = rejection call, ▲ leg touches the partner, ▼ the
 // partner touches the fly, dot = reviewed; a click opens one), then the fly's deepethogram (DEG) labels (runs of movie seconds, see
-// deg_labels.py) and the selection being labelled: Shift+drag selects seconds.
+// deg_labels.py) and the selection being labelled: Shift+drag selects seconds. Under the leg events, the "Flight" lane
+// (FlightEvents.js: the flight classifier's airborne / tumbling calls, dot = labelled in the Flight tab; hover: details, click:
+// the cursor goes there).
 
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useElementSize } from './layout';
 import { makeZtClock } from './ztClock';
+import { FLIGHT_COLORS, flightSummary } from './FlightEvents';
 
 // Okabe-Ito colours (colour-blind safe); each behavior also has its own row.
 export const BEHAVIOR_STYLE = {
@@ -50,6 +53,7 @@ const CONF_LANE_H = 22;               // one lane per call of the leg events' co
 const PE_LANE_H = 12;                 // PE track: bursts on top, bouts below
 const PE_H = 2 * PE_LANE_H + 4;
 const PE_COLOR = '#CC79A7';           // the DEG labels' "inactive + PE"
+const FLIGHT_H = 22;                  // the Flight lane
 const LEG_HIT_PX = 7;                 // a click / hover this close to a leg event picks it
 const LEG_COLORS = { rejection: '#009E73', other: '#8C8C8C', touch: '#E69F00', partner: '#CC79A7' };
 export const MIN_VIEW_WIDTH = 10;     // s
@@ -154,6 +158,7 @@ function useCanvas(canvas, width, height) {
 export default function EthogramTrack({
   data, view, onView, cursorT, onSeek, frameOf, chunksize, shade, minBout, themeName,
   labelRuns, labelClasses, labelVideos, selection, onSelect, legEvents, legOpen, onLegEvent, legConf, pe,
+  flightEvents, flightOpen, onFlightEvent,
 }) {
   const [plotEl, setPlotEl] = useState(null);
   const [mainCanvas, setMainCanvas] = useState(null);
@@ -163,6 +168,8 @@ export default function EthogramTrack({
   const [legHover, setLegHover] = useState(null);      // { x, where: 'legs' | 'conf' } on the leg events strip / lanes
   const [confCanvas, setConfCanvas] = useState(null);
   const [peCanvas, setPeCanvas] = useState(null);
+  const [flightCanvas, setFlightCanvas] = useState(null);
+  const [flightHover, setFlightHover] = useState(null);  // x on the Flight lane
   const [peHover, setPeHover] = useState(null);        // x on the PE track
   const [labelHover, setLabelHover] = useState(null);  // x on the label strip
   const { width } = useElementSize(plotEl);
@@ -179,6 +186,7 @@ export default function EthogramTrack({
   const confH = (legConf?.length || 0) * CONF_LANE_H;
   const confCtx = useCanvas(confCanvas, width, confH);
   const peCtx = useCanvas(peCanvas, width, PE_H);
+  const flightCtx = useCanvas(flightCanvas, width, FLIGHT_H);
 
   const [t0, t1] = view;
   const pps = width ? width / (t1 - t0) : 1;           // pixels per second
@@ -468,6 +476,67 @@ export default function EthogramTrack({
     }
   }, [confCtx, confH, data, width, t0, t1, pps, cursorT, legEvents, legOpen, legConf, themeName]);
 
+  // ── Flight: the classifier's airborne / tumbling calls (rest only when labelled: hollow grey), dot = labelled ──
+  useEffect(() => {
+    const id = requestAnimationFrame(() => drawFlight());
+    return () => cancelAnimationFrame(id);
+    function drawFlight() {
+      const ctx = flightCtx();
+      if (!ctx || !data || !flightEvents) return;
+      const accent = cssVar('--accent', '#2563eb');
+      const text = cssVar('--text', '#0f172a');
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = cssVar('--surface-2', '#f8fafc');
+      ctx.fillRect(0, 0, width, FLIGHT_H);
+      // tumbling under airborne (the rarer, wanted one on top); rest (labelled only) first
+      const rank = { rest: 0, tumbling: 1, airborne: 2 };
+      const order = [...flightEvents].sort((a, b) => (rank[a.call] ?? 0) - (rank[b.call] ?? 0));
+      for (const k of order) {
+        if (k.t == null || k.end < t0 || k.t > t1) continue;
+        const xa = (k.t - t0) * pps;
+        const w = Math.max(3, (k.end - k.t) * pps);
+        const color = FLIGHT_COLORS[k.call] || FLIGHT_COLORS.rest;
+        if (k.call === 'airborne' || k.call === 'tumbling') {
+          ctx.fillStyle = color;
+          ctx.fillRect(Math.round(xa), 5, w, FLIGHT_H - 10);
+        } else {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(Math.round(xa) + 0.75, 5.75, Math.max(1.5, w - 1.5), FLIGHT_H - 11.5);
+        }
+        if (k.labelled) {
+          ctx.fillStyle = text;
+          ctx.beginPath(); ctx.arc(xa + w / 2, 2.5, 2, 0, 2 * Math.PI); ctx.fill();
+        }
+        if (k.key === flightOpen) {
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(Math.round(xa) - 3, 1, w + 6, FLIGHT_H - 2);
+        }
+      }
+      if (cursorT != null) {
+        ctx.fillStyle = accent;
+        ctx.fillRect(Math.round((cursorT - t0) * pps) - 1, 0, 2, FLIGHT_H);
+      }
+    }
+  }, [flightCtx, data, width, t0, t1, pps, cursorT, flightEvents, flightOpen, themeName]);
+
+  // the flight event under x (px on the lane): inside it, else the nearest within LEG_HIT_PX; airborne / tumbling first
+  const flightAt = useCallback((x) => {
+    if (!flightEvents?.length) return null;
+    const [a, b] = viewRef.current;
+    const scale = width / (b - a);
+    let best = null, bestD = Infinity;
+    for (const k of flightEvents) {
+      if (k.t == null) continue;
+      const xa = (k.t - a) * scale, xb = xa + Math.max(3, (k.end - k.t) * scale);
+      const d = (x >= xa && x <= xb ? 0 : Math.min(Math.abs(x - xa), Math.abs(x - xb)))
+        + (k.call === 'airborne' ? 0 : k.call === 'tumbling' ? 0.25 : 0.5);
+      if (d < bestD) { best = k; bestD = d; }
+    }
+    return bestD <= LEG_HIT_PX ? best : null;
+  }, [flightEvents, width]);
+
   // ── PE: bursts (faint, stronger when they hold a PE bout) on top, PE bouts below (pe_near_food lighter) ──
   useEffect(() => {
     const id = requestAnimationFrame(() => drawPe());
@@ -592,18 +661,23 @@ export default function EthogramTrack({
         ctx.fillStyle = k.rejection === 1 ? LEG_COLORS.rejection : LEG_COLORS.other;
         ctx.fillRect(Math.round(k.t * scale), OVERVIEW_H - 5, 1, 5);
       }
+      // airborne calls: short ticks at the top
+      ctx.fillStyle = FLIGHT_COLORS.airborne;
+      for (const k of flightEvents || []) {
+        if (k.t != null && k.call === 'airborne') ctx.fillRect(Math.round(k.t * scale), 0, 1, 5);
+      }
       if (cursorT != null) {
         ctx.fillStyle = accent;
         ctx.fillRect(Math.round(cursorT * scale) - 1, 0, 2, OVERVIEW_H);
       }
     }
-  }, [overviewCtx, overviewImage, data, width, t0, t1, cursorT, themeName, legEvents]);
+  }, [overviewCtx, overviewImage, data, width, t0, t1, cursorT, themeName, legEvents, flightEvents]);
 
   // ── wheel on the ethogram or the DEG labels strip: zoom around the pointer
   // (Shift / horizontal scroll: pan) ──
   useEffect(() => {
     if (!mainCanvas || !data) return undefined;
-    const canvases = [mainCanvas, labelsCanvas, legsCanvas, confCanvas, peCanvas].filter(Boolean);
+    const canvases = [mainCanvas, labelsCanvas, legsCanvas, confCanvas, flightCanvas, peCanvas].filter(Boolean);
     const onWheel = (e) => {
       e.preventDefault();
       const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
@@ -623,7 +697,7 @@ export default function EthogramTrack({
     };
     canvases.forEach((c) => c.addEventListener('wheel', onWheel, { passive: false }));
     return () => canvases.forEach((c) => c.removeEventListener('wheel', onWheel));
-  }, [mainCanvas, labelsCanvas, legsCanvas, confCanvas, peCanvas, data, width, onView]);
+  }, [mainCanvas, labelsCanvas, legsCanvas, confCanvas, flightCanvas, peCanvas, data, width, onView]);
 
   // ── main canvas: drag pans, click moves the cursor, double click zooms in ──
   const dragRef = useRef(null);
@@ -676,6 +750,15 @@ export default function EthogramTrack({
     if (drag && !drag.moved && !drag.select) {
       const k = legAt(localX(e));
       if (k && onLegEvent) { dragRef.current = null; onLegEvent(k.event); return; }
+    }
+    onPointerUp(e);
+  };
+  // Flight lane: a click (a tap) goes to the event under the pointer (else moves the cursor), drag pans
+  const onFlightUp = (e) => {
+    const drag = dragRef.current;
+    if (drag && !drag.moved && !drag.select) {
+      const k = flightAt(localX(e));
+      if (k && onFlightEvent) { dragRef.current = null; onFlightEvent(k.event); return; }
     }
     onPointerUp(e);
   };
@@ -790,6 +873,26 @@ export default function EthogramTrack({
     );
   }
 
+  let flightTooltip = null;
+  const flightHit = flightHover != null && !dragRef.current?.moved ? flightAt(flightHover) : null;
+  if (flightHit) {
+    const e = flightHit.event;
+    const s = flightSummary(e);
+    flightTooltip = (
+      <div className="eth-tooltip" style={{ left: Math.min(flightHover + 14, Math.max(0, width - 280)), top: FLIGHT_H + 4 }}
+           data-eth-flight-tooltip={flightHit.key}>
+        <div>
+          <span className="eth-swatch" style={{ background: FLIGHT_COLORS[e.call] || FLIGHT_COLORS.rest }} />
+          <b>{s.call}</b><span className="eth-dim"> · {e.type || '—'}</span>
+        </div>
+        <div>{s.p}<span className="eth-dim"> · p rest {e.p_rest == null ? '—' : e.p_rest.toFixed(2)}</span></div>
+        <div className="eth-dim">{s.times}{frameInfo(flightHit.t)}</div>
+        <div className={e.review?.verdict ? '' : 'eth-dim'}>{s.label}</div>
+        <div className="eth-dim">click: go there</div>
+      </div>
+    );
+  }
+
   let peTooltip = null;
   const peHit = peHover != null && !dragRef.current?.moved ? peAt(peHover) : null;
   if (peHit) {
@@ -890,6 +993,28 @@ export default function EthogramTrack({
               onPointerLeave={() => setLegHover(null)}
             />
             {legHover?.where === 'conf' && legTooltip}
+          </div>
+        </>
+      )}
+      {flightEvents && (
+        <>
+          <div className="eth-label eth-overview-label" style={{ height: FLIGHT_H }}
+               title="The flight classifier's calls: blue = airborne (flight or jump), vermillion = tumbling (slips on the glass); rest hidden (hollow grey: a rest call labelled in the Flight tab); dot = labelled in the Flight tab. Click one to go there">
+            Flight
+          </div>
+          <div className="eth-plot">
+            <canvas
+              ref={setFlightCanvas}
+              data-eth-flight-strip
+              style={{ width: '100%', height: FLIGHT_H, display: 'block', cursor: flightHit ? 'pointer' : 'crosshair', touchAction: 'none' }}
+              role="img"
+              aria-label={`${flightEvents.filter((k) => k.call === 'airborne').length} airborne and ${flightEvents.filter((k) => k.call === 'tumbling').length} tumbling calls`}
+              onPointerDown={onPointerDown}
+              onPointerMove={(e) => { if (dragRef.current) onPointerMove(e); setFlightHover(localX(e)); }}
+              onPointerUp={onFlightUp}
+              onPointerLeave={() => setFlightHover(null)}
+            />
+            {flightTooltip}
           </div>
         </>
       )}

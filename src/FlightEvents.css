@@ -1,0 +1,7 @@
+/* FlightEvents.js: the Flight bar of the Ethograms tab (the lane itself is EthogramTrack's canvas); reuses LegEvents.css' .lk-* */
+.fl-bar { padding-top: 0; }
+.fl-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text); }
+.fl-here { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .fl-here { width: 100%; font-size: 12px; }
+}
