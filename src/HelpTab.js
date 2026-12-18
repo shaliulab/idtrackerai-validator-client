@@ -71,7 +71,8 @@ const SHORTCUTS = [
     ['↳ on a box', 'Its label comes from a frame you saved where you gave it to the same idtrackerai fragment (in this chunk), not from this frame: the integration does the same. Leave it if it looks right'],
     [<><Key>G</Key> / <Key>Shift</Key>+<Key>G</Key></>, 'Next / previous frame flagged by the solver and not saved yet (also ◀ ⚑ / ⚑ ▶)'],
     [<Key>J</Key>, 'Next uncertain frame of this scene (also Uncertain ▶): only opens it, the frames passed over are not saved. With Continuity v2'],
-    [<><Key>Ctrl</Key>+<Key>Z</Key></>, 'Undo in this frame'],
+    [<><Key>Shift</Key>+<Key>T</Key></>, 'idtrackerai → end: idtrackerai\'s boxes on every frame after this one to the end of the scene, saved (asks first with the number of frames and of those already saved, which are overwritten); this frame and the ones before are not changed. Ctrl+Z (nothing left to undo in the frame) or ↶ Undo idtrackerai takes it back'],
+    [<><Key>Ctrl</Key>+<Key>Z</Key></>, 'Undo in this frame (with nothing left to undo there: the last idtrackerai → end, after asking)'],
     [<Key>Esc</Key>, 'Cancel the box being drawn, leave full screen, or select no box'],
     ['Drag on the frame', 'Inside a box: move it; its edges or corners: resize it; outside the boxes (or right / middle drag, or Shift+drag): pan. A click outside selects no box'],
     ['Wheel / double click on the frame', 'Zoom at the pointer / the whole frame'],
@@ -1027,6 +1028,12 @@ export default function HelpTab() {
             <b>!</b>; flies lost elsewhere are listed above the labels (⚑). The header shows the frame it started from.
             Without such a frame in the chunk the frame opens with idtrackerai's proposal (its local identities, dashed
             <b>?</b> = no identity); the <b>Continuity</b> and <b>idtrackerai boxes</b> buttons give either again.
+            When idtrackerai is right from here on, <b>idtrackerai → end</b> (<b>Shift+T</b>) puts its boxes (as the
+            idtrackerai boxes button gives them, with the labels you gave their fragments in the frames saved before) on
+            every frame after the open one up to the end of the scene and saves them. It asks first, saying how many frames
+            it writes and how many of them are already saved (those are overwritten); the open frame and the ones before it
+            are not changed. <b>↶ Undo idtrackerai</b> (or <b>Ctrl+Z</b> with nothing left to undo in the frame) takes it
+            back: each frame not saved again since returns to what it was.
             The <b>Proposal</b> choice in the toolbar picks the tracker of the continuity proposal (kept in this browser):
             <i>Continuity v1</i> keeps an undetected fly only at a notch; <i>Continuity v2</i> keeps every fly not detected
             where it was last seen (two touching flies are often not segmented), pairs a fly that reappears further away,

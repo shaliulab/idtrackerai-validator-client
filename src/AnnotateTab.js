@@ -24,6 +24,7 @@ import LabelCheck from './LabelCheck';
 import ConflictVideo from './ConflictVideo';
 import { noteLabel, sessionLabel } from './carryLabels';
 import { TEMP_K, tempSceneOf, stepInside } from './tempScene';
+import { trackingPlan, trackingConfirm } from './trackingToEnd';
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const errorOf = (err) => err.response?.data?.error || (err.code === 'ERR_NETWORK' ? 'the server could not be reached'
@@ -1266,6 +1267,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const stage = useElementSize(stageEl);
   const queue = useRef(Promise.resolve());
   const undo = useRef([]);
+  const trackingBatchRef = useRef(null);            // the "idtrackerai → end" batch made in this session (Ctrl+Z)
+  const undoTrackingRef = useRef(null);
   const latest = useRef(0);
   const trackOut = useRef(new Map());               // frame -> its track boxes when it was left (carried to frame + 1)
   const hiddenAt = useRef(new Map());               // track -> frame where it was hidden (not carried from there on)
@@ -1905,8 +1908,9 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   // frames written by the server in one transaction per request (POST /api/annotate/frames: each frame its own
   // request cost ~0.1-0.2 s, the disk syncs of its transaction), in the order queued; resolves to one bool per frame
   const refetchRef = useRef(null);   // set by the prefetch below
-  // items: [frame, boxes, changed by hand]
-  const saveMany = useCallback((items) => {
+  // items: [frame, boxes, changed by hand]; body: more of the request's body (tracking_batch: "idtrackerai → end"),
+  // the answer's batch is then the result's `batch`
+  const saveMany = useCallback((items, body = {}) => {
     if (!items.length) return Promise.resolve([]);
     setPending((n) => n + 1);
     const settled = [];
@@ -1952,10 +1956,10 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       setEditsVersion((v) => v + 1);
     };
     const p = queue.current.then(() => api.post('/api/annotate/frames', {
-      experiment: currentExperiment, frames: items.map(([fn, list]) => ({ frame_number: fn, boxes: list })),
+      ...body, experiment: currentExperiment, frames: items.map(([fn, list]) => ({ frame_number: fn, boxes: list })),
     }, { timeout: ANSWER_MS })
       .then((r) => {
-        const { saved = [], errors = {} } = unwrap(r.data);
+        const { saved = [], errors = {}, batch } = unwrap(r.data);
         let editsChanged = false;
         annotatedRef.current = new Map([...annotatedRef.current, ...saved.map((d) => [d.frame_number, { frame_number: d.frame_number, author: d.author, updated: d.updated, n_boxes: d.boxes.length }])]);
         const checked = saved.filter((d) => doubts.current[d.frame_number]);
@@ -2000,7 +2004,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         }
         const ok = new Set(saved.map((d) => d.frame_number));
         failed(items.filter(([fn]) => !ok.has(fn)), (fn) => errors[fn] || 'the server did not write it');
-        return items.map(([fn]) => ok.has(fn));
+        return Object.assign(items.map(([fn]) => ok.has(fn)), { batch });
       })
       .catch((err) => {
         failed(items, () => errorOf(err));
@@ -2429,6 +2433,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   }, [boxes, commit]);
   const undoLast = useCallback(() => {
     const prev = undo.current.pop();
+    if (!prev && trackingBatchRef.current) { undoTrackingRef.current?.(); return; }      // "idtrackerai → end"
     if (!prev) { log('info', 'Nothing to undo in this frame'); return; }
     carryChange(boxes, prev);
     recordLabels(boxes, prev);
@@ -2780,6 +2785,101 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   }, []);
   useEffect(() => { if (!active && full) toggleFull(); }, [active, full, toggleFull]);
 
+  // "idtrackerai → end" (Shift+T): idtrackerai's boxes, as the "idtrackerai boxes" button gives them, on every frame
+  // after this one up to the end of its scene (GET /api/annotate/tracking_boxes: one box per blob with its local
+  // identity, the labels a person gave its fragment in the saved frames of the chunk before them; the frames being
+  // replaced give none), saved as one batch through the usual saves (saveMany with tracking_batch; the log notes
+  // "idtrackerai boxes after frame N, batch B"), which ↶ Undo (or Ctrl+Z with nothing to undo in the frame) takes
+  // back: each frame not saved again since returns to what it was. This frame and those before it are not changed;
+  // its own changes are saved first, as when it is left, so the labels given in it go on into the others
+  const [trackingBatch, setTrackingBatch] = useState(null);   // {id, after, first, last, frames} made in this session
+  useEffect(() => { setTrackingBatch(null); }, [currentExperiment]);
+  const [applying, setApplying] = useState(null);             // {done, total, what} while it reads / saves
+  const applyingRef = useRef(false);
+  const trackingToEnd = useCallback(async () => {
+    const fn = current;
+    const sc = fn != null ? placeOf(fn) : null;
+    if (fn == null || !sc) { say('info', 'idtrackerai → end: open a frame of a scene first'); return; }
+    const plan = trackingPlan(fn, sc, annotatedRef.current, edits.current);
+    if (!plan) { say('info', `idtrackerai → end: frame ${fn.toLocaleString()} is the last of the scene, nothing after it`); return; }
+    if (applyingRef.current) { say('info', 'idtrackerai → end: already applying'); return; }
+    if (duplicates.length) { say('warning', `Frame ${fn}: local identity ${duplicates.join(', ')} is on two boxes. Fix it (or Ctrl+Z) first`); return; }
+    const { first, last, frames, saved: human } = plan;
+    const saveHere = dirty && justSaved.current !== fn && !waits() && (undo.current.length > 0 || onScreen === fn);
+    if (!window.confirm(trackingConfirm(fn, plan, { temp: !!sc.temp, saveHere }))) return;
+    applyingRef.current = true;
+    setApplying({ done: 0, total: frames.length, what: 'reading' });
+    setPending((n) => n + 1);    // the page / another experiment asks first meanwhile
+    const experiment = currentExperiment;
+    try {
+      if (saveHere) { save(fn, boxes); setLoaded(boxes); }
+      await queue.current;      // after the saves sent (this frame's among them): its labels are inherited
+      const got = {};
+      const errors = {};
+      let next = first;
+      while (next != null) {
+        const r = unwrap((await api.get('/api/annotate/tracking_boxes', { params: { experiment, first: next, last, after: fn }, timeout: ANSWER_MS })).data);
+        Object.assign(got, r.frames);
+        Object.assign(errors, r.errors);
+        next = r.next;
+        if (fetchedFor.current !== experiment) throw new Error('another experiment was loaded');
+        setApplying({ done: Object.keys(got).length + Object.keys(errors).length, total: frames.length, what: 'reading' });
+      }
+      // replaced: what was carried into them here, or left in them, is not shown or saved any more
+      for (const f of frames) { edits.current.delete(f); leftBoxes.current.delete(f); trackOut.current.delete(f); }
+      setEditsVersion((v) => v + 1);
+      const items = frames.filter((f) => got[f]).map((f) => [f, got[f], true]);
+      let batch = null;
+      let saved = 0;
+      for (let k = 0; k < items.length; k += SAVE_BATCH) {
+        const res = await saveMany(items.slice(k, k + SAVE_BATCH),
+          { tracking_batch: batch == null ? { after: fn, first, last } : { id: batch } });
+        saved += res.filter(Boolean).length;
+        if (res.batch == null) break;           // not written: the rest would not be in its batch
+        batch = res.batch;
+        setApplying({ done: saved, total: items.length, what: 'saving' });
+      }
+      const missed = Object.entries(errors);
+      if (batch != null) setTrackingBatch({ id: batch, after: fn, first, last, frames: saved });
+      say(missed.length || saved < items.length ? 'warning' : 'info',
+        `idtrackerai boxes saved in ${saved} of ${frames.length} frames after frame ${fn.toLocaleString()} (${first.toLocaleString()}–${last.toLocaleString()})`
+        + (human ? `, ${human} saved before overwritten` : '') + (batch != null ? ` (batch ${batch}: ↶ Undo idtrackerai or Ctrl+Z)` : '')
+        + (missed.length ? `; not made for ${missed.length}: ${missed.slice(0, 3).map(([f, why]) => `${f} ${why}`).join('; ')}` : ''));
+    } catch (err) {
+      say('error', `idtrackerai → end: ${errorOf(err)}`);
+    } finally {
+      applyingRef.current = false;
+      setApplying(null);
+      setPending((n) => n - 1);
+    }
+  }, [current, placeOf, say, duplicates, dirty, waits, onScreen, currentExperiment, save, boxes, saveMany]);
+  // the batch the ↶ button takes back: made here, else the last one of the server not undone with frames still as it saved
+  const undoableTracking = trackingBatch
+    || (info?.tracking_batches || []).find((b, i) => i === 0 && !b.undone && b.kept > 0) || null;
+  const undoTracking = useCallback(async (b) => {
+    if (!b) return;
+    if (!window.confirm(`Undo "idtrackerai → end" of frames ${b.first.toLocaleString()}–${b.last.toLocaleString()} (batch ${b.id})?\n\n`
+      + 'Each of its frames goes back to what it was before (its saved boxes, or not saved); frames saved again since are kept.')) return;
+    setPending((n) => n + 1);
+    try {
+      await queue.current;
+      const r = unwrap((await api.post(`/api/annotate/tracking_boxes/${b.id}/undo`, { experiment: currentExperiment })).data);
+      setTrackingBatch(null);
+      const chunks = new Set(r.frames.map(chunkOf));
+      for (const f of r.frames) { leftBoxes.current.delete(f); trackOut.current.delete(f); forget(f); }
+      for (const c of chunks) dropOutdated(c, null, new Set())();
+      say('info', `idtrackerai boxes of batch ${b.id} undone: ${r.restored} frame${r.restored === 1 ? '' : 's'} back to the boxes saved before, ${r.unsaved} no longer saved`
+        + (r.kept ? `, ${r.kept} saved again since kept` : ''));
+      await fetchInfo();
+    } catch (err) {
+      say('error', `Undo idtrackerai boxes: ${errorOf(err)}`);
+    } finally {
+      setPending((n) => n - 1);
+    }
+  }, [currentExperiment, chunkOf, forget, dropOutdated, say, fetchInfo]);
+  trackingBatchRef.current = trackingBatch;
+  undoTrackingRef.current = () => undoTracking(trackingBatch);
+
   // the frame's actions (buttons and their keys), so "." / Repeat does the last one again (as Vim's "."): `src` =
   // 'key' or 'button'; "Copy previous in region" takes the pointer now from a key, where it was last on the frame
   // from a button
@@ -2801,6 +2901,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     scene: (src, d) => stepScene(d),
     flag: (src, d) => stepFlag(d),
     uncertain: () => nextUncertain(),
+    trackingToEnd: () => trackingToEnd(),
   };
   const lastAction = useRef(null);                  // [name, args] of the last action done
   const [lastName, setLastName] = useState(null);
@@ -2818,6 +2919,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     accept: 'Save & next', saveNow: 'Save all', copyAll: 'Copy previous', copyRegion: 'Copy previous in region', copyForward: 'Copy region forward',
     draw: 'New shape / track', hide: 'Hide track', remove: 'Delete box', proposal: 'Proposal', unsave: 'Unsave',
     groupViewer: 'Open in Group viewer', label: 'Label', frame: 'Step frame', scene: 'Step scene', flag: 'Flagged frame', uncertain: 'Next uncertain',
+    trackingToEnd: 'idtrackerai → end',
   };
   const lastTitle = lastName && lastAction.current
     ? `${ACTION_NAMES[lastName]}${lastAction.current[1].length ? ` ${lastAction.current[1].map((a) => (a === '' ? '?' : a)).join(' ')}` : ''}`
@@ -2889,6 +2991,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       else if (e.code === 'KeyG') k.act('flag', 'key', e.shiftKey ? -1 : 1);
       // J: the next uncertain frame of the scene
       else if (e.code === 'KeyJ' && !e.shiftKey) k.act('uncertain', 'key');
+      // Shift+T: idtrackerai's boxes on every frame after this one to the end of the scene (asks first)
+      else if (e.code === 'KeyT' && e.shiftKey) { e.preventDefault(); k.act('trackingToEnd', 'key'); }
       else if (digitOf(e) != null) {
         // two digits typed quickly make one number (more than 9 flies)
         const key = String(digitOf(e));
@@ -3575,6 +3679,17 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                           ? `Continuity v2: one box per blob, identities followed by position from the last saved frame (or the last frame before the scene with every fly identified); every fly not detected kept where it was last seen, fragments followed through crossings${split ? '; a blob holding two flies cut in two boxes' : ''}`
                           : 'One box per blob, identities followed by position from the last saved frame (or the last frame before the scene with every fly identified); flies lost at a notch kept there'}>{cont === 2 ? 'Continuity v2' : 'Continuity'}</button>
                 <button onClick={() => act('proposal', 'button', 'tracking')} title="One box per blob of idtrackerai, with its local identity">idtrackerai boxes</button>
+                <button onClick={() => act('trackingToEnd', 'button')} data-action="annotate-tracking-to-end"
+                        disabled={!currentScene || current >= currentScene.start + currentScene.length - 1 || !!applying}
+                        title="idtrackerai boxes on every frame after this one, to the end of the scene, saved (frames already saved are overwritten; asks first with the counts). This frame and those before it are not changed (Shift+T)">
+                  {applying ? `idtrackerai → end… ${applying.done}/${applying.total}` : 'idtrackerai → end (Shift+T)'}
+                </button>
+                {undoableTracking && (
+                  <button onClick={() => undoTracking(undoableTracking)} data-action="annotate-tracking-undo" data-tracking-batch={undoableTracking.id}
+                          title={`Take back "idtrackerai → end" of frames ${undoableTracking.first}–${undoableTracking.last} (batch ${undoableTracking.id}): each frame not saved again since goes back to what it was (Ctrl+Z when there is nothing to undo in the frame)`}>
+                    ↶ Undo idtrackerai
+                  </button>
+                )}
                 <button onClick={() => act('unsave', 'button')} disabled={!frame?.saved} title="This frame no longer counts as annotated">Unsave</button>
                 {onOpenFrame && <button onClick={() => act('groupViewer', 'button')}>Open in Group viewer</button>}
               </div>
@@ -3678,7 +3793,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             <span className="bx-help-touch">Touch: tap a box to select it, drag it to move, drag its edges / corners to resize, drag outside the boxes to pan, two fingers to zoom; New shape then drag draws a box; the bar under the frame labels, deletes, undoes and saves. </span>
             N / Shift+N then drag: new shape (this frame) / new track (kept in the next frames until H hides it) · drag inside a box: move · drag its edges or corners: resize · drag outside the boxes: pan · 1–9 or Shift+1–9: label (Shift+0: 10, Ctrl+Shift+1…9: 11…19
             {nAnimals > 9 ? '; or two digits quickly' : ''}) · U: no label · Del: delete · Tab: next box · Enter: save &amp; next · Ctrl+S: save all ·
-            ←/→ or D/F: frame · Shift+←/→ or Shift+D/F: scene · G / Shift+G: next / previous flagged frame · J: next uncertain frame of the scene (Continuity v2; saves nothing) · P: copy the frame before inside the dashed region under the pointer · Shift+P: copy the whole frame before · C: copy the region forward N frames · .: repeat · Z / Shift+Z: zoom to the next region to look at / whole frame · I: identities of the tracked dots · L: limits of the selected box (the blobs it takes) · M: full screen · Ctrl+Z undo · wheel zoom · right/middle drag or Shift+drag: pan · double click: reset zoom · ?: hide this
+            ←/→ or D/F: frame · Shift+←/→ or Shift+D/F: scene · G / Shift+G: next / previous flagged frame · J: next uncertain frame of the scene (Continuity v2; saves nothing) · Shift+T: idtrackerai boxes on every frame after this one to the end of the scene, saved (asks first; Ctrl+Z / ↶ Undo idtrackerai takes it back) · P: copy the frame before inside the dashed region under the pointer · Shift+P: copy the whole frame before · C: copy the region forward N frames · .: repeat · Z / Shift+Z: zoom to the next region to look at / whole frame · I: identities of the tracked dots · L: limits of the selected box (the blobs it takes) · M: full screen · Ctrl+Z undo · wheel zoom · right/middle drag or Shift+drag: pan · double click: reset zoom · ?: hide this
           </div>}
         </section>
       </div>
