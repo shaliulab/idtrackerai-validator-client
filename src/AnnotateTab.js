@@ -22,6 +22,7 @@ import { Pack, isContinuity } from './annotatePack';
 import AcceptEasy from './AcceptEasy';
 import LabelCheck from './LabelCheck';
 import ConflictVideo from './ConflictVideo';
+import { noteLabel, sessionLabel } from './carryLabels';
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const errorOf = (err) => err.response?.data?.error || (err.code === 'ERR_NETWORK' ? 'the server could not be reached'
@@ -174,13 +175,9 @@ const segmentKey = (f, fn, splits) => {
 const keysOf = (boxes, machine, fn, splits) => fragmentsOf(boxes, machine).map((f) => segmentKey(f, fn, splits));
 // The identity the integration (flyhostel's integrate-human-annotations) gives each tracked row of frame fn: the label of
 // the box holding it here (fragmentsOf, the boxes as they are now), else the label a person gave its fragment stretch in
-// another frame of the chunk (this session's first, `session`: segment key -> [[frame, label]]; then the saved frames',
+// another frame of the chunk (this session's first, `session`: segment key -> [[frame, label, seq]], the last given; then the saved frames',
 // the server's row.label: the last frame before, else the first after, as label_check's simulate), else idtrackerai's
 // local identity. -> [{label, how: 'box' | 'session' | 'saved' | 'tracking' | 'none', from: frame}] per row
-const nearestLabel = (list, fn) => {
-  const before = list.filter(([n]) => n < fn);
-  return before.length ? before[before.length - 1] : list.find(([n]) => n > fn) || null;
-};
 const rowIdentities = (boxes, machine, fn, splits, session) => {
   const rows = machine || [];
   const frags = fragmentsOf(boxes, rows);
@@ -189,7 +186,7 @@ const rowIdentities = (boxes, machine, fn, splits, session) => {
   return rows.map((m) => {
     if (m.fragment != null && byFrag.has(m.fragment)) return { label: byFrag.get(m.fragment), how: 'box', from: fn };
     const key = segmentKey(m.fragment, fn, splits);
-    const s = key != null && session ? nearestLabel((session.get(key) || []).filter(([n]) => n !== fn), fn) : null;
+    const s = key != null && session ? sessionLabel(session.get(key), fn) : null;
     if (s) return { label: String(s[1]), how: 'session', from: s[0] };
     if (m.label != null) return { label: String(m.label), how: 'saved', from: m.label_from };
     return m.local_identity ? { label: String(m.local_identity), how: 'tracking', from: null } : { label: '', how: 'none', from: null };
@@ -281,17 +278,16 @@ const assignedFragments = (before, after, machine, fn, splits) => {
   });
   return out;
 };
-// those labels on the boxes of another frame of the chunk (as the server's inherit_labels: per fragment the label of the
-// nearest frame before, else after, marked inherited); a local identity already on another box swaps with it.
-// byFrag: segment key -> [[frame, label]] sorted by frame
+// those labels on the boxes of another frame of the chunk (per fragment the label given LAST in this session, wherever in
+// the chunk: relabel_fragments writes it into every saved frame of the chunk; carryLabels.js), marked inherited; a local
+// identity already on another box swaps with it. byFrag: segment key -> [[frame, label, seq]]
 const inheritFragments = (boxes, machine, byFrag, fn, splits) => {
   if (!byFrag || !byFrag.size) return boxes;
   const out = boxes.map((b) => ({ ...b }));
   keysOf(out, machine, fn, splits).forEach((f, i) => {
     const list = f != null && byFrag.get(f);
     if (!list || !list.length) return;
-    const before = list.filter(([n]) => n < fn);
-    const src = before.length ? before[before.length - 1] : list.find(([n]) => n > fn);
+    const src = sessionLabel(list, fn);
     if (!src) return;
     const [from, label] = src;
     const old = out[i].label;
@@ -1651,12 +1647,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     if (!given.size) return;
     if (!fragLabels.current.has(frame.chunk)) fragLabels.current.set(frame.chunk, new Map());
     const byFrag = fragLabels.current.get(frame.chunk);
-    for (const [f, label] of given) {
-      const list = (byFrag.get(f) || []).filter(([n]) => n !== current);
-      list.push([current, label]);
-      list.sort((a, b) => a[0] - b[0]);
-      byFrag.set(f, list);
-    }
+    for (const [f, label] of given) noteLabel(byFrag, f, current, label);
     if (!carry) return;
     // and into the frames of the chunk already saved: the server relabels their boxes of those fragments
     const fn = current;
@@ -1669,6 +1660,11 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     }, { timeout: ANSWER_MS }))
       .then((r) => {
         const d = unwrap(r.data);
+        for (const c of d.conflicts || []) {
+          const labels = Object.entries(c.labels).map(([l, fs]) => `${l} in ${fs.join(', ')}`).join('; ');
+          log('warning', `Frame ${fn}: fragment ${c.fragment} would have had several labels in chunk ${chunk} (${labels}): `
+            + `its boxes in frame${c.cleared.length === 1 ? '' : 's'} ${c.cleared.join(', ')} were left without label. Label them there.`);
+        }
         if (!d.changed.length) return;
         if (!settled) settled = dropOutdated(chunk, null, new Set([fn]));    // saved by someone else meanwhile
         const pairs = Object.entries(d.mapping).map(([f, l]) => `fragment ${f} → ${l}`).join(', ');
