@@ -375,6 +375,7 @@ export function EventFacts({ e, info }) {
                   {r.which_leg && <> · leg {r.which_leg}</>}
                   {r.touches && <> · touches {r.touches}</>}
                   {r.touched_by_partner && <> · touched by partner {r.touched_by_partner}</>}
+                  {r.body_movement && <> · body {r.body_movement.replace('_', ' ')}</>}
                   {r.notes && <> · <i>{r.notes}</i></>}
                   <small className="lk-dim"> · {r.reviewer}{r.reviewed_at ? `, ${r.reviewed_at.slice(0, 10)}` : ''}</small>
                 </>
