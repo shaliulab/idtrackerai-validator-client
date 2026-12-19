@@ -1007,6 +1007,18 @@ export default function HelpTab() {
             the chunk boundaries; your frames are the ones saved under your name (the login, else the Drive exchange name).
           </p>
           <p>
+            <b>Labels of whole fragments.</b> Some labels are given to an idtrackerai fragment as a whole, without a box: a box
+            you save always wins over them, here and in Integrate. <b>⇄ swap</b>: when your labels exchange two flies' names
+            in a chunk, the fragment that lost its name gets the freed one. <b>⚙ solver</b> (tick <b>Fragment solver</b> under
+            the scenes' header, then <b>⚙ Run solver</b>; the tab's ZT range, or every chunk with scenes): every fragment
+            followed by motion; those it is sure of where idtrackerai has no say or agrees get a label, with the margin in px
+            (how much worse the next best answer is). It never overrules idtrackerai: where idtrackerai disagrees it asks.
+            <b>Decisions (N)</b> shows those questions one at a time: the fragment where it starts and each candidate fly where
+            it was last seen; a click (or 1–3) gives it that fly (<b>✓ decision</b>, above solver and swap labels), S skips,
+            Open frame opens it in the editor. The <b>Fragment labels</b> line lists the batches; ↶ undoes one. Scenes in which
+            no fragment starts or ends (≡) count as done: nothing in them can change a fly's name.
+          </p>
+          <p>
             <b>Accept easy…</b> (next to the ◆ count) saves the proposals of easy scenes in one go, after you review them: the
             list shows each easy scene not saved yet with a thumbnail, its ZT, the frames it would save and why it is easy
             (its score with <i>Learned</i>; <i>score ≥</i> ticks only those above a value). All are ticked; untick any you want

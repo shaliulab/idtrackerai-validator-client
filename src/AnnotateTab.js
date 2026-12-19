@@ -20,6 +20,7 @@ import ValidationQueue from './ValidationQueue';
 import PreDownload from './PreDownload';
 import { Pack, isContinuity } from './annotatePack';
 import AcceptEasy from './AcceptEasy';
+import { SolverBar, DecisionsQueue, SOLVER_TIP } from './FragmentSolver';
 import LabelCheck from './LabelCheck';
 import ConflictVideo from './ConflictVideo';
 import { noteLabel, sessionLabel } from './carryLabels';
@@ -624,7 +625,7 @@ function BoxCanvas({ image, stale, grey, width, height, boxes, fragments, region
       const frag = fragments?.[i];
       const sharedFrag = fragments?.shared?.get(i);
       // ↳: label taken from a frame you saved (same fragment), not decided in this frame; f65×: blob of two flies
-      const text = `${b.track ? `${TRACK_MARK} ` : ''}${b.inherited != null ? '↳' : ''}${b.label || '?'}${frag != null ? `  f${frag}` : sharedFrag != null ? `  f${sharedFrag}×` : ''}`;
+      const text = `${b.track ? `${TRACK_MARK} ` : ''}${b.inherited != null ? '↳' : ''}${b.auto ? AUTO_MARK[b.auto.kind] || '•' : ''}${b.label || '?'}${frag != null ? `  f${frag}` : sharedFrag != null ? `  f${sharedFrag}×` : ''}`;
       const tw = ctx.measureText(text).width + 8;
       ctx.fillStyle = color;
       ctx.fillRect(x0, y0 - 17, tw, 17);
@@ -1142,6 +1143,24 @@ function LastingSwaps({ state, current, go, zt0, onSearch, starting, onOpenRevie
   );
 }
 
+// the last batches of fragment labels (swap completion, solver, decisions) with their undo
+function FragmentBatches({ batches, onUndo }) {
+  const live = (batches || []).filter((b) => !b.undone);
+  if (!live.length) return null;
+  return (
+    <div className="bx-frag-batches" data-fragment-batches={live.length}>
+      <span className="qc-muted" title="Labels given to whole idtrackerai fragments without a box. A box you save always wins over them">Fragment labels:</span>
+      {live.map((b) => (
+        <span key={b.id} className="bx-frag-batch" data-fragment-batch={b.id} data-kind={b.kind}
+              title={`${b.note || b.kind} · ${new Date(b.t * 1000).toLocaleString()} · ${b.author}`}>
+          {AUTO_MARK[b.kind] || '•'} {b.kind} {b.n} (chunk{b.chunks.length === 1 ? '' : 's'} {b.chunks.length > 3 ? `${b.chunks[0]}…${b.chunks[b.chunks.length - 1]}` : b.chunks.join(', ')})
+          <button className="icon-btn" onClick={() => onUndo(b)} data-action="fragment-batch-undo" title={`Undo batch ${b.id}`}>↶</button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 const SceneList = React.memo(function SceneList({ scenes, currentK, onPick, zt0 }) {
   const [el, setEl] = useState(null);
   const [top, setTop] = useState(0);
@@ -1164,7 +1183,7 @@ const SceneList = React.memo(function SceneList({ scenes, currentK, onPick, zt0 
           <tbody>
             {scenes.slice(first, last).map((s) => (
               <tr key={s.k} className={s.k === currentK ? 'pose-selected' : undefined} onClick={() => onPick(s)} title={s.reason}>
-                <td><span className={`sl-dot ${s.done === s.length ? 'sl-done' : s.done ? 'sl-pred' : 'sl-sugg'}`} /></td>
+                <td><span className={`sl-dot ${s.complete ? 'sl-done' : s.done ? 'sl-pred' : 'sl-sugg'}`} /></td>
                 <td className="qc-num">{s.start.toLocaleString()}</td>
                 <td className="qc-num qc-muted" title={s.clock != null ? fmtZt(s.clock / 3600 - zt0) : 'No time for this frame'}>
                   {s.clock != null ? `ZT ${fmtZtShort(s.clock / 3600 - zt0)}` : "–"}
@@ -1172,6 +1191,7 @@ const SceneList = React.memo(function SceneList({ scenes, currentK, onPick, zt0 
                 <td className="qc-muted">{s.done}/{s.length}{s.flags ? <span className="bx-flag" title={`${s.flags} flagged frame(s) not saved yet`}> ⚑{s.flags}</span> : null}</td>
                 <td className="qc-muted bx-reason">
                   {s.easy != null && <span className="bx-easy" title={`${EASY_TIP} (${s.easy})`}>◆ </span>}
+                  {s.quiet != null && <span className="bx-quiet" data-quiet-scene={s.start} title={QUIET_TIP}>≡ </span>}
                   {s.boundary != null && (
                     <span className="bx-boundary" title={`Holds a chunk boundary (first frame of the next chunk: ${s.boundary.toLocaleString()}) that the integration may link wrongly: check that each fly keeps its label across it`}>⇄ </span>
                   )}
@@ -1185,6 +1205,17 @@ const SceneList = React.memo(function SceneList({ scenes, currentK, onPick, zt0 
     </div>
   );
 });
+
+const QUIET_TIP = 'Done without you: no idtrackerai fragment starts or ends in this scene (± 2 frames) and every fly is '
+  + 'identified in all its frames, so no identity can change here (it was flagged for distance or speed only)';
+const AUTO_MARK = { swap: '⇄', solver: '⚙', decision: '✓' };
+const AUTO_TIP = {
+  swap: 'Swap completion: you gave the other fly of this exchange its label, so this fragment takes the label idtrackerai had given that one',
+  solver: 'Fragment solver: label chosen by motion for the whole fragment',
+  decision: 'Your answer in the Decisions queue, for the whole fragment',
+};
+const autoTip = (a) => `${AUTO_TIP[a.kind] || a.kind}${a.margin != null ? ` (margin ${Math.round(a.margin)} px)` : ''}${a.reason ? `: ${a.reason}` : ''}. `
+  + `Batch ${a.batch}: undo it under "Fragment labels". A box you save on this fly wins over it.`;
 
 const SKIPPED_KEY = 'fh-annotate-skipped';   // {experiment: {shown, doubts, holds}}: possible swaps to check, what waits for them
 
@@ -1338,6 +1369,12 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const [acceptOpen, setAcceptOpen] = useState(false);
   const acceptOpenRef = useRef(false);
   acceptOpenRef.current = acceptOpen;
+  // the fragment solver and its Decisions queue (FragmentSolver.js), shown only when ticked
+  const [solverOn, setSolverOn] = useState(() => { try { return localStorage.getItem('fh-annotate-solver') === '1'; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem('fh-annotate-solver', solverOn ? '1' : '0'); } catch { /* */ } }, [solverOn]);
+  const [decisionsOpen, setDecisionsOpen] = useState(false);
+  const decisionsOpenRef = useRef(false);
+  decisionsOpenRef.current = decisionsOpen;
   const [labelCheck, setLabelCheck] = useState(null);     // Check labels (LabelCheck.js): {mode: 'check' | 'integrate'}
   const labelCheckOpen = useRef(false);                   // its dialog (not its bar above the frame) has the keyboard
   const [conflictVideo, setConflictVideo] = useState(false);     // Video of doubtful scenes (ConflictVideo.js)
@@ -1363,7 +1400,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const fetchEasy = useCallback(() => {
     const forExperiment = fetchedFor.current;
     return api.get('/api/annotate/scenes', { params: { ...easyParams.current, only: 'easy' } })
-      .then((r) => { const { easy } = unwrap(r.data); setInfo((old) => (old && old.forExperiment === forExperiment ? { ...old, easy } : old)); })
+      .then((r) => { const { easy, quiet } = unwrap(r.data); setInfo((old) => (old && old.forExperiment === forExperiment ? { ...old, easy, quiet } : old)); })
       .catch(() => setInfo((old) => old && { ...old }));      // asked again
   }, []);
 
@@ -1392,6 +1429,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   // scenes the continuity proposal should resolve alone: start -> why (null while classified)
   // (those of the other split choice are not shown while this one's are asked for)
   const easyScenes = (info?.easy && !!info.easy.split === split && info.easy.scenes) || null;
+  // scenes in which no idtrackerai fragment starts or ends (server's fragment_labels.quiet_scene): done without a person
+  const quietScenes = info?.quiet || null;
   const nAnimals = info?.n_animals || 0;
 
   // every frame of the scenes, in order: what ← → walk through
@@ -1402,8 +1441,9 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       if (annotated.has(f)) done += 1;
       else if (flagged.has(f)) flags += 1;
     }
-    return { ...s, k, done, flags, easy: easyScenes?.[s.start] ?? null };
-  }), [info, annotated, flagged, easyScenes]);
+    const quiet = quietScenes?.[s.start] ?? null;
+    return { ...s, k, done, flags, easy: easyScenes?.[s.start] ?? null, quiet, complete: done === s.length || quiet != null };
+  }), [info, annotated, flagged, easyScenes, quietScenes]);
   // ZT interval of the scene list (ZT of each scene's first frame, with the tab's "ZT0 at"; '' = open end): kept
   const [sceneZt, setSceneZt] = useState(() => { try { return JSON.parse(localStorage.getItem('fh-annotate-scene-zt')) || ['', '']; } catch { return ['', '']; } });
   useEffect(() => { try { localStorage.setItem('fh-annotate-scene-zt', JSON.stringify(sceneZt)); } catch { /* ignore */ } }, [sceneZt]);
@@ -1411,7 +1451,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const ztTo = sceneZt[1] === '' || Number.isNaN(Number(sceneZt[1])) ? null : Number(sceneZt[1]);
   const ztFiltered = ztFrom != null || ztTo != null;
   const shownScenes = useMemo(() => scenes.filter((s) => {
-    if (!(filter === 'all' || (filter === 'flagged' ? s.flags > 0 : filter === 'easy' ? s.easy != null && s.done < s.length : filter === 'done' ? s.done === s.length : s.done < s.length))) return false;
+    if (!(filter === 'all' || (filter === 'flagged' ? s.flags > 0 : filter === 'easy' ? s.easy != null && !s.complete : filter === 'done' ? s.complete : !s.complete))) return false;
     if (!ztFiltered) return true;
     if (s.clock == null) return false;   // no time: cannot be placed in the interval
     const zt = s.clock / 3600 - zt0;
@@ -1679,6 +1719,12 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
           log('warning', `Frame ${fn}: fragment ${c.fragment} would have had several labels in chunk ${chunk} (${labels}): `
             + `its boxes in frame${c.cleared.length === 1 ? '' : 's'} ${c.cleared.join(', ')} were left without label. Label them there.`);
         }
+        if (d.swaps) {
+          log('info', `Frame ${fn}: the other half of the exchange labelled too (${d.swaps} fragment${d.swaps === 1 ? '' : 's'} of chunk ${chunk}, `
+            + `batch ${d.swap_batch}: ⇄ on its boxes, undo under "Fragment labels")`);
+          if (!settled) settled = dropOutdated(chunk, null, new Set([fn]));
+          fetchInfo();
+        }
         if (!d.changed.length) return;
         if (!settled) settled = dropOutdated(chunk, null, new Set([fn]));    // saved by someone else meanwhile
         const pairs = Object.entries(d.mapping).map(([f, l]) => `fragment ${f} → ${l}`).join(', ');
@@ -1687,7 +1733,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       .catch((err) => log('error', `Frame ${fn}: the saved frames of chunk ${chunk} were not relabelled: ${errorOf(err)}`))
       .finally(() => { settled?.(); if (settled) packRef.current?.renewSoon(chunk); setPending((n) => n - 1); });
     queue.current = p;
-  }, [current, frame, carry, currentExperiment, log, splitsOf, chunkOf, dropOutdated]);
+  }, [current, frame, carry, currentExperiment, log, splitsOf, chunkOf, dropOutdated, fetchInfo]);
 
   // Preload scene: every frame of the current scene read in order (forward reads are fast, a seek costs 1-3 s) and
   // kept as JPEG blobs; a second click stops it
@@ -2879,6 +2925,24 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   }, [currentExperiment, chunkOf, forget, dropOutdated, say, fetchInfo]);
   trackingBatchRef.current = trackingBatch;
   undoTrackingRef.current = () => undoTracking(trackingBatch);
+  // labels of whole fragments (swap completion, solver, decisions): a batch undone stops counting
+  const undoFragmentBatch = useCallback(async (b) => {
+    if (!b) return;
+    if (!window.confirm(`Undo the ${b.kind} batch ${b.id} (${b.n} fragment label${b.n === 1 ? '' : 's'}, chunk${b.chunks.length === 1 ? '' : 's'} ${b.chunks.join(', ')})?\n\n`
+      + 'Its fragments go back to the label they had before it. Boxes you saved are not touched.')) return;
+    setPending((n) => n + 1);
+    try {
+      await queue.current;
+      unwrap((await api.post(`/api/annotate/fragment_batches/${b.id}/undo`, { experiment: currentExperiment })).data);
+      for (const c of b.chunks) dropOutdated(c, null, new Set())();
+      say('info', `Fragment labels of batch ${b.id} undone`);
+      await fetchInfo();
+    } catch (err) {
+      say('error', `Undo fragment labels: ${errorOf(err)}`);
+    } finally {
+      setPending((n) => n - 1);
+    }
+  }, [currentExperiment, dropOutdated, say, fetchInfo]);
 
   // the frame's actions (buttons and their keys), so "." / Repeat does the last one again (as Vim's "."): `src` =
   // 'key' or 'button'; "Copy previous in region" takes the pointer now from a key, where it was last on the frame
@@ -2931,7 +2995,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   useEffect(() => {
     if (!active) return undefined;
     const onKey = (e) => {
-      if (acceptOpenRef.current || labelCheckOpen.current || conflictVideoOpen.current) return;    // a dialog has the keyboard
+      if (acceptOpenRef.current || decisionsOpenRef.current || labelCheckOpen.current || conflictVideoOpen.current) return;    // a dialog has the keyboard
       const t = e.target;
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName)) {
         // a ticked checkbox or a number box (N frames, ZT…) keeps the keyboard: letters are still the tab's
@@ -3134,7 +3198,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   // the unsure chunk boundaries are checked in the background (slow on a cold disk): ask again until they are in
   const boundariesPending = !!info && info.source && info.source.boundaries === null;
   // so are the easy scenes (minutes)
-  const easyPending = !!info?.easy?.pending;
+  const easyPending = !!info?.easy?.pending || (!!info && info.quiet === null);
   useEffect(() => {
     if (!active || !(boundariesPending || easyPending)) return undefined;
     const timer = setTimeout(boundariesPending ? fetchInfo : fetchEasy, 5000);
@@ -3210,7 +3274,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       {!full && queueCard}
       {!full && <div className="card ov-controls toolbar">
         <span className="ov-count">
-          {info ? `${doneFrames.toLocaleString()} frames annotated · ${scenes.filter((s) => s.done === s.length).length} / ${scenes.length} scenes done` : loading ? 'Reading…' : ''}
+          {info ? `${doneFrames.toLocaleString()} frames annotated · ${scenes.filter((s) => s.complete).length} / ${scenes.length} scenes done${scenes.some((s) => s.quiet != null && s.done < s.length) ? ` (${scenes.filter((s) => s.quiet != null && s.done < s.length).length} ≡ without you)` : ''}` : loading ? 'Reading…' : ''}
         </span>
         <span className="toolbar-sep" />
         <label className="field">
@@ -3290,9 +3354,9 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         <span className="toolbar-sep" />
         <label className="field" title="ZT range integrated (hours, as integrate-human-annotations --start-zt / --end-zt). Empty: every tracked chunk (or only from the first to the last saved frame with 'Annotated only')">
           ZT
-          <input type="number" placeholder="start" value={zt.start} style={{ width: 64 }} onChange={(e) => setZt((z) => ({ ...z, start: e.target.value }))} />
+          <input type="number" placeholder="start" data-annotate-zt="start" value={zt.start} style={{ width: 64 }} onChange={(e) => setZt((z) => ({ ...z, start: e.target.value }))} />
           –
-          <input type="number" placeholder="end" value={zt.end} style={{ width: 64 }} onChange={(e) => setZt((z) => ({ ...z, end: e.target.value }))} />
+          <input type="number" placeholder="end" data-annotate-zt="end" value={zt.end} style={{ width: 64 }} onChange={(e) => setZt((z) => ({ ...z, end: e.target.value }))} />
         </label>
         <label className="field" title="Without ZT range: integrate only from the first to the last saved frame (--frames-from-annotation) instead of every tracked chunk">
           <input type="checkbox" checked={onlyAnnotated} disabled={zt.start !== '' || zt.end !== ''}
@@ -3355,11 +3419,26 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
               <span className="ov-count" title={info.easy.error ? `Could not find the easy scenes: ${info.easy.error}` : EASY_TIP}>
                 {info.easy.pending ? `· finding easy scenes… ${Math.round(100 * (info.easy.pending.items?.[0]?.progress || 0))}%`
                   : info.easy.error ? '· easy scenes: failed'
-                  : `· ${scenes.filter((s) => s.easy != null && s.done < s.length).length} ◆ to do (${info.easy.method || 'rules'})`}
+                  : `· ${scenes.filter((s) => s.easy != null && !s.complete).length} ◆ to do (${info.easy.method || 'rules'})`}
+              </span>
+            )}
+            {info && info.quiet !== undefined && (
+              <span className="ov-count" title={QUIET_TIP} data-quiet-count={info.quiet ? Object.keys(info.quiet).length : ''}>
+                {info.quiet === null ? '· finding scenes without fragment events…' : Object.keys(info.quiet).length ? `· ${Object.keys(info.quiet).length} ≡ done without you` : ''}
               </span>
             )}
           </header>
           <SceneCoverage cov={info?.coverage} zt0={zt0} chunksize={info?.chunksize} />
+          <FragmentBatches batches={info?.fragment_batches} onUndo={undoFragmentBatch} />
+          {info && info.n_animals > 1 && !info.bundle && (
+            <div className="ds-row">
+              <label className="ds-toggle" title={SOLVER_TIP}>
+                <input type="checkbox" checked={solverOn} onChange={(e) => setSolverOn(e.target.checked)} data-action="solver-toggle" /> Fragment solver
+              </label>
+              {solverOn && <SolverBar info={info} experiment={currentExperiment} zt={zt} onOpen={() => setDecisionsOpen(true)}
+                                      onChanged={() => { forget(null); packRef.current?.markAllStale(); setReloadKey((k) => k + 1); return fetchInfo(); }} />}
+            </div>
+          )}
           <div className="sl-filters">
             {FILTERS.map(([k, label]) => (
               <button key={k} className={filter === k ? 'btn-primary' : undefined} onClick={() => setFilter(k)}>{label}</button>
@@ -3777,6 +3856,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                     <td className="qc-num qc-muted">{(b.x1 - b.x0).toFixed(0)}×{(b.y1 - b.y0).toFixed(0)}</td>
                     <td title={b.note ? `${b.confidence ? `${b.confidence} confidence: ` : ''}${b.note}` : ''}>
                       {b.inherited != null ? <span className="bx-inherited" title={`Label from frame ${b.inherited}, where you gave it to this fragment`}>↳</span> : null}
+                      {b.auto ? <span className="bx-auto" data-auto-kind={b.auto.kind} title={autoTip(b.auto)}>{AUTO_MARK[b.auto.kind] || '•'}</span> : null}
                       {unsure(b) ? <span className={b.confidence === 'low' ? 'sl-error' : 'bx-flag'}>!</span> : b.note ? <span className="qc-muted">i</span> : ''}
                     </td>
                   </tr>
@@ -3801,6 +3881,11 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         <ConflictVideo experiment={currentExperiment} zt0={zt0} unsaved={Boolean(dirty) || edits.current.size > 0} settle={() => queue.current}
                        onOpenFrame={(fn) => go(fn, scenes.find((x) => fn >= x.start && fn < x.start + x.length)?.k)}
                        onClose={() => setConflictVideo(false)} />
+      )}
+      {decisionsOpen && (
+        <DecisionsQueue experiment={currentExperiment} onClose={() => setDecisionsOpen(false)}
+                        onOpenFrame={(fn) => go(fn, scenes.find((x) => fn >= x.start && fn < x.start + x.length)?.k)}
+                        onChanged={() => { forget(null); packRef.current?.markAllStale(); setReloadKey((k) => k + 1); return fetchInfo(); }} />
       )}
       {acceptOpen && (
         <AcceptEasy experiment={currentExperiment} info={info} scenes={scenes} cont={cont} split={split} zt0={zt0}
