@@ -2784,18 +2784,26 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       .catch((err) => log('error', `Propose: ${errorOf(err)}`));
   }, [info, trackJob, log, fetchInfo]);
 
-  // scene_qc.csv made here: make-identogram + auto-annotate-qc (the validation pipeline's first steps) as a job
-  const [preparing, setPreparing] = useState(false);
+  // scene_qc.csv made here: make-identogram + auto-annotate-qc (the validation pipeline's first steps) as a job.
+  // Per experiment, as the integration: {experiment: job} started here; the server runs one per experiment and any
+  // number of experiments at once, so another experiment's job never grays the button out
+  const [preparingJobs, setPreparingJobs] = useState({});
   const prepare = useCallback(() => {
+    const experiment = currentExperiment;
     const again = info?.source?.kind === 'scene_qc';
     if (again && !window.confirm('Make scene_qc.csv again? The scenes listed can change; boxes you saved are kept.')) return;
+    const done = () => setPreparingJobs((old) => {
+      if (!(experiment in old)) return old;
+      const { [experiment]: _, ...rest } = old;
+      return rest;
+    });
     const follow = (job) => {
-      setPreparing(true);
-      return trackJob(job).then((done) => {
-        setPreparing(false);
-        if (!done) return;
-        const steps = done.result?.steps || [];
-        if (done.status === 'done') log('success', `Scenes prepared: ${done.result?.scenes ?? '?'} scenes to check`);
+      setPreparingJobs((old) => ({ ...old, [experiment]: job }));
+      return trackJob(job).then((ended) => {
+        done();
+        if (!ended) return;
+        const steps = ended.result?.steps || [];
+        if (ended.status === 'done') log('success', `Scenes of ${flatName(experiment)} prepared: ${ended.result?.scenes ?? '?'} scenes to check`);
         else {
           const failed = steps.find((st) => st.exit_code !== 0);
           if (failed) log('error', `${failed.command}\n${failed.tail.slice(-15).join('\n')}`);
@@ -2803,16 +2811,16 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         fetchInfo();
       });
     };
-    api.post('/api/annotate/prepare', { force: again })
+    api.post('/api/annotate/prepare', { experiment, force: again })
       .then((r) => follow(unwrap(r.data)))
       .catch((err) => {
         // already running (e.g. started before a reload): follow that job
         const running = err.response?.status === 409 && err.response.data?.job;
-        if (running) { log('info', 'The scenes of this experiment are being prepared already'); follow(running); return; }
-        setPreparing(false);
+        if (running) { log('info', `The scenes of ${flatName(experiment)} are being prepared already`); follow(running); return; }
+        done();
         log('error', `Prepare scenes: ${errorOf(err)}`);
       });
-  }, [info, trackJob, log, fetchInfo]);
+  }, [info, currentExperiment, trackJob, log, fetchInfo]);
 
   const toggleFull = useCallback(() => {
     if (full) {
@@ -3212,7 +3220,15 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const [endedElsewhere, setEndedElsewhere] = useState(() => new Set());   // job ids seen ended since the info
   const integrationsElsewhere = (infoIsCurrent ? info.integrating_elsewhere || [] : [])
     .filter((e) => e.experiment !== currentExperiment && !endedElsewhere.has(e.job?.id));
-  const elsewhereIds = integrationsElsewhere.map((e) => e.job?.id).filter(Boolean).join(',');
+  // Prepare scenes: the same per experiment (this one's job grays its button, other experiments' are only named)
+  const runningPrepare = preparingJobs[currentExperiment]
+    || (infoIsCurrent && info.preparing && !endedElsewhere.has(info.preparing.id) ? info.preparing : null) || null;
+  const preparesElsewhere = (infoIsCurrent ? info.preparing_elsewhere || [] : [])
+    .filter((e) => flatName(e.experiment) !== flatName(currentExperiment) && !endedElsewhere.has(e.job?.id));
+  const elsewhereIds = [...integrationsElsewhere, ...preparesElsewhere,
+    // this experiment's Prepare started before the page was loaded (the console follows it): its end re-enables the button
+    ...(!preparingJobs[currentExperiment] && runningPrepare ? [{ job: runningPrepare }] : [])]
+    .map((e) => e.job?.id).filter(Boolean).join(',');
   useEffect(() => {      // the note goes when those jobs end (the scenes answer is too big to ask again for that)
     if (!active || !elsewhereIds) return undefined;
     const timer = setInterval(() => {
@@ -3222,6 +3238,11 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     }, 10000);
     return () => clearInterval(timer);
   }, [active, elsewhereIds]);
+  // this experiment's Prepare scenes the console follows (started before the page was loaded) ended: its scenes
+  const serverPrepareId = !preparingJobs[currentExperiment] && infoIsCurrent ? info.preparing?.id || null : null;
+  useEffect(() => {
+    if (serverPrepareId && endedElsewhere.has(serverPrepareId)) fetchInfo();
+  }, [serverPrepareId, endedElsewhere, fetchInfo]);
   const stopIntegration = useCallback(() => {
     const experiment = currentExperiment;
     if (!window.confirm(`Stop the running integration of ${experiment}? Nothing is written; run Integrate again when ready.`)) return;
@@ -3315,11 +3336,26 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
             Minimal bundle: scenes, proposals and the integration are made by the publisher
           </span>
         ) : (<>
-        <button onClick={prepare} disabled={!info || preparing}
+        <button onClick={prepare} disabled={!infoIsCurrent || !!runningPrepare}
                 className={info && info.source?.kind !== 'scene_qc' ? 'btn-primary' : undefined}
-                title="Run make-identogram and auto-annotate-qc (the first steps of the validation pipeline) in the background: they write flyhostel/validation/scene_qc.csv, the scenes listed here, which Propose needs. Can take a long time on many flies / chunks; follow it in the console">
-          {preparing ? 'Preparing scenes…' : info?.source?.kind === 'scene_qc' ? 'Prepare scenes again' : 'Prepare scenes'}
+                data-action="annotate-prepare" data-preparing={runningPrepare ? runningPrepare.id : ''}
+                title="Run make-identogram and auto-annotate-qc (the first steps of the validation pipeline) in the background: they write flyhostel/validation/scene_qc.csv, the scenes listed here, which Propose needs. Can take a long time on many flies / chunks; follow it in the console. Each experiment prepares on its own: other experiments can prepare at the same time">
+          {runningPrepare ? 'Preparing scenes…' : info?.source?.kind === 'scene_qc' ? 'Prepare scenes again' : 'Prepare scenes'}
         </button>
+        {preparesElsewhere.length > 0 && (
+          <span className="bx-elsewhere" data-preparing-elsewhere={preparesElsewhere.map((e) => e.experiment).join(',')}
+                title="Each experiment prepares its scenes on its own: these go on whatever you do here">
+            Also preparing: {preparesElsewhere.map((e, i) => (
+              <React.Fragment key={e.experiment}>
+                {i > 0 && ', '}
+                <a href="#" onClick={(ev) => { ev.preventDefault(); onOpenExperiment?.(e.experiment); }}
+                   title={`${e.job?.title || 'Prepare scenes'}: open ${e.experiment} in this tab`}>
+                  {e.experiment}
+                </a>
+              </React.Fragment>
+            ))}
+          </span>
+        )}
         <button onClick={propose} disabled={!scenes.length || info?.source?.kind !== 'scene_qc'}
                 title="Run yolov7-cvat propose: YOLO detections + the identity solver of the CVAT pipeline (predict --assign, complete), swaps carried from clip to clip. Unsaved frames then open with its boxes; GPU, minutes to hours">
           {info?.proposal_run ? 'Propose again' : 'Propose (YOLO + solver)'}
@@ -3471,8 +3507,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
               validation pipeline does (make-identogram + auto-annotate-qc, vsc-scripts manual/validation/main.sh). Any frame can
               still be opened with Frame.
               <div style={{ marginTop: 8 }}>
-                <button className="btn-primary" onClick={prepare} disabled={preparing}>
-                  {preparing ? 'Preparing scenes…' : 'Prepare scenes'}
+                <button className="btn-primary" onClick={prepare} disabled={!infoIsCurrent || !!runningPrepare}>
+                  {runningPrepare ? 'Preparing scenes…' : 'Prepare scenes'}
                 </button>
               </div>
             </div>

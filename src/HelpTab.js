@@ -988,7 +988,9 @@ export default function HelpTab() {
             scenes start and end, and what is <b>tracked</b> and <b>recorded</b>; it warns in red when chunks were tracked after
             the scenes were made (Prepare scenes again) or when idtrackerai stopped before the end of the recording.
             An experiment without scene_qc.csv gets it from <b>Prepare scenes</b>: make-identogram and auto-annotate-qc run in
-            the background (follow them in the console; long on many flies), then the list fills.
+            the background (follow them in the console; long on many flies), then the list fills. Each experiment prepares on
+            its own: while one prepares (its button reads <i>Preparing scenes…</i>), load another and press Prepare scenes there
+            too; the button names the others still preparing (<i>Also preparing</i>, a link opens one).
           </p>
           <p>
             <b>Validation queue</b> (the card at the top, ▸ / ▾ folds it): the analyzed experiments (a database in
