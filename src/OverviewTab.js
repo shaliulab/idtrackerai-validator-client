@@ -10,6 +10,10 @@
 // date range query, and the Analyzed / Validated toggles, applied before those filters.
 // Experiments not analyzed yet (folder but no database) come from the metadata
 // sheets with analyzed: false; "Rebuild index" rewrites index.txt in a server job.
+// The toolbar is shown as soon as the tab opens: Download metadata sheets, Rebuild index
+// (and Refresh once a load ended) need nothing of /api/overview, which can take minutes on a
+// busy machine; the controls working on the table are grayed out until it arrives, with
+// LoadingStatus ("Loading metadata… 12 s", /api/overview/progress) in its place.
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import api from './api';
@@ -17,6 +21,7 @@ import { useConsole } from './MessageConsole';
 import MetadataUpdate from './MetadataUpdate';
 import CvatLaunch, { STATE_LABELS as CVAT_STATES } from './CvatLaunch';
 import CardResizer from './CardResizer';
+import { loadingText, phaseText, slowText, NEEDS_DATA } from './overviewLoading';
 
 const MISSING = '(missing)';
 const TOP_N = 12;
@@ -890,6 +895,44 @@ function FilterBanner({ search, setSearch, query, setQuery, filters, toggle, cle
   );
 }
 
+// How long the load has taken, how far the server is (GET /api/overview/progress, polled while
+// loading; ignored on an older server) and, past SLOW_AFTER_S, whether the server is busy.
+function LoadingStatus({ since, refreshing, inline }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [progress, setProgress] = useState(null);
+  useEffect(() => {
+    let stopped = false;
+    const poll = () => api.get('/api/overview/progress')
+      .then((r) => { if (!stopped) setProgress(unwrap(r.data)); })
+      .catch(() => { /* older server */ });
+    poll();
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(poll, 1500);
+    return () => { stopped = true; clearInterval(tick); clearInterval(timer); };
+  }, []);
+  const seconds = (now - since) / 1000;
+  const phase = phaseText(progress);
+  const slow = slowText(seconds, progress);
+  const parts = (
+    <>
+      <i className="fa fa-spinner fa-spin" />
+      <span className="ov-load-time">{loadingText(seconds, refreshing)}</span>
+      {phase && <span className="ov-load-phase">· {phase}</span>}
+      {slow && <span className="ov-load-slow" data-ov-slow={slow}>· {slow}</span>}
+    </>
+  );
+  if (inline) return <span className="ov-load-inline" data-ov-loading="inline">{parts}</span>;
+  return (
+    <div className="card ov-load" data-ov-loading="table" data-ov-seconds={Math.floor(seconds)}>
+      <div className="ov-load-line">{parts}</div>
+      <div className="ov-load-note">
+        The charts, the search and the experiments table appear once every database is read.
+        Download metadata sheets and Rebuild index can be used now.
+      </div>
+    </div>
+  );
+}
+
 export default function OverviewTab({ active, currentExperiment, onOpenExperiment }) {
   const { log, trackJob } = useConsole();
   const [data, setData] = useState(null);
@@ -909,6 +952,8 @@ export default function OverviewTab({ active, currentExperiment, onOpenExperimen
   const [rowProp, setRowProp] = useState(() => loadStored('fh-overview-rows', 'genotype'));
   const [colProp, setColProp] = useState(() => loadStored('fh-overview-cols', 'group_size'));
   const [query, setQuery] = useState(() => ({ ...EMPTY_QUERY, ...loadStored('fh-overview-query', {}) }));
+  const [loadSince, setLoadSince] = useState(null);    // when the load shown began (ms)
+  const loadSeq = useRef(0);                           // only the latest /api/overview answer is used
 
   useEffect(() => store('fh-overview-unit', unit), [unit]);
   useEffect(() => store('fh-overview-charts', charts), [charts]);
@@ -916,11 +961,16 @@ export default function OverviewTab({ active, currentExperiment, onOpenExperimen
   useEffect(() => store('fh-overview-cols', colProp), [colProp]);
   useEffect(() => store('fh-overview-query', query), [query]);
 
+  // A load asked while one runs (Rebuild index ending meanwhile) waits behind it on the server;
+  // the time shown counts from the first, the table is the last one's.
   const fetchData = useCallback((refresh = false) => {
+    const seq = ++loadSeq.current;
     setLoading(true);
+    setLoadSince((t) => t ?? Date.now());
     setError(null);
     api.get(`/api/overview${refresh ? '?refresh=1' : ''}`)
       .then((r) => {
+        if (seq !== loadSeq.current) return;
         const d = unwrap(r.data);
         setData(d);
         const broken = d.experiments.filter((e) => e.error).length;
@@ -928,11 +978,16 @@ export default function OverviewTab({ active, currentExperiment, onOpenExperimen
         (d.warnings || []).forEach((w) => log('warning', `Overview: ${w}`));
       })
       .catch((err) => {
+        if (seq !== loadSeq.current) return;
         const msg = err.response?.data?.error || err.message;
         setError(msg);
         log('error', `Could not load the overview: ${msg}`);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (seq !== loadSeq.current) return;
+        setLoading(false);
+        setLoadSince(null);
+      });
   }, [log]);
 
   // Rewrites $FLYHOSTEL_VIDEOS/index.txt on the server (find … -regex .*FlyHostel.*db), then reloads.
@@ -1048,35 +1103,33 @@ export default function OverviewTab({ active, currentExperiment, onOpenExperimen
   const available = allProps.filter((p) => !charts.includes(p));
   const of = (n, total) => (n === total ? undefined : `of ${total}`);
 
-  if (!data) {
-    return (
-      <div className="ov-loading">
-        {error ? <>Could not load the overview: {error} <button onClick={() => fetchData()}>Retry</button></>
-               : 'Reading the metadata of every experiment…'}
-      </div>
-    );
-  }
+  // Controls working on the table: grayed out until it is there, saying why.
+  const ready = !!data;
+  const why = (title) => (ready ? title : NEEDS_DATA);
 
   return (
-    <div className="ov">
+    <div className="ov" data-ov-ready={ready ? 'yes' : 'no'}>
       <div className="card ov-controls toolbar">
-        <label className="field">
+        <label className="field" title={why(undefined)}>
           <i className="fa fa-search" />
-          <input type="text" placeholder="Search experiments / metadata" value={search}
+          <input type="text" placeholder="Search experiments / metadata" value={search} disabled={!ready}
+                 data-ov-needs-data="" title={why(undefined)}
                  onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.stopPropagation()}
                  style={{ width: 240 }} />
         </label>
-        <span className="field">
+        <span className="field" title={why(undefined)}>
           Count
           <span className="ov-seg">
             {['experiments', 'flies'].map((u) => (
-              <button key={u} className={unit === u ? 'on' : ''} onClick={() => setUnit(u)}>{u}</button>
+              <button key={u} className={unit === u ? 'on' : ''} disabled={!ready} data-ov-needs-data=""
+                      title={why(undefined)} onClick={() => setUnit(u)}>{u}</button>
             ))}
           </span>
         </span>
-        <label className="field">
+        <label className="field" title={why(undefined)}>
           Add chart
-          <select value="" onChange={(e) => e.target.value && setCharts((c) => [...c, e.target.value])}>
+          <select value="" disabled={!ready} data-ov-needs-data="" title={why(undefined)}
+                  onChange={(e) => e.target.value && setCharts((c) => [...c, e.target.value])}>
             <option value="">choose a property…</option>
             {available.map((p) => (
               <option key={p} value={p}>
@@ -1085,27 +1138,44 @@ export default function OverviewTab({ active, currentExperiment, onOpenExperimen
             ))}
           </select>
         </label>
-        <button onClick={() => setCharts(DEFAULT_CHARTS)} title="Back to the default set of charts">Reset charts</button>
+        <button onClick={() => setCharts(DEFAULT_CHARTS)} disabled={!ready} data-ov-needs-data=""
+                title={why('Back to the default set of charts')}>Reset charts</button>
+        {loading && ready && <LoadingStatus since={loadSince} refreshing inline />}
         <span className="spacer" style={{ flex: 1 }} />
         <button onClick={() => downloadCsv(filtered, [...DERIVED_PROPS, ...flyColumns.map((c) => c.name)])}
-                title="One row per fly matching the current filters, with every metadata column">
+                disabled={!ready} data-ov-needs-data=""
+                title={why('One row per fly matching the current filters, with every metadata column')}>
           <i className="fa fa-download" style={{ marginRight: 6 }} />CSV
         </button>
-        <button onClick={downloadSheets} disabled={downloadingSheets}
+        <button onClick={downloadSheets} disabled={downloadingSheets} data-action="ov-download-sheets"
                 title={'Download the metadata sheets (the SHEETS tabs of the googleapi config) as CSV into $FLYHOSTEL_METADATA '
                   + '(download_metadata_sheets), then reload: the experiments not analyzed yet are read from them. '
                   + 'Databases are not changed'}>
           <i className={`fa ${downloadingSheets ? 'fa-spinner fa-spin' : 'fa-table'}`} style={{ marginRight: 6 }} />Download metadata sheets
         </button>
-        <button onClick={reindex} disabled={reindexing || loading}
-                title="Rewrite index.txt with every database now in the videos folder, then reload (runs in the background)">
+        <button onClick={reindex} disabled={reindexing} data-action="ov-reindex"
+                title={'Rewrite index.txt with every database now in the videos folder, then reload (runs in the background; '
+                  + 'it does not wait for the table being read)'}>
           <i className={`fa ${reindexing ? 'fa-spinner fa-spin' : 'fa-database'}`} style={{ marginRight: 6 }} />Rebuild index
         </button>
-        <button onClick={() => fetchData(true)} disabled={loading} title="Re-read every database">
+        <button onClick={() => fetchData(true)} disabled={loading} data-action="ov-refresh"
+                title={loading ? 'The metadata is being read now' : 'Re-read every database'}>
           <i className={`fa fa-refresh${loading ? ' fa-spin' : ''}`} style={{ marginRight: 6 }} />Refresh
         </button>
       </div>
 
+      {!ready && (error && !loading
+        ? (
+          <div className="card ov-load ov-load-error" data-ov-loading="error">
+            <div className="ov-load-line">
+              <i className="fa fa-exclamation-triangle" /> Could not load the overview: {error}
+              <button onClick={() => fetchData()}>Retry</button>
+            </div>
+          </div>
+        )
+        : loadSince != null && <LoadingStatus since={loadSince} refreshing={false} />)}
+
+      {ready && (<>
       <FilterBanner search={search} setSearch={setSearch} query={query} setQuery={setQuery}
                     filters={filters} toggle={toggle} stats={stats} totals={totals}
                     loadedHidden={loadedHidden}
@@ -1150,6 +1220,7 @@ export default function OverviewTab({ active, currentExperiment, onOpenExperimen
                        onUpdateMetadata={setMetadataOf} sheetStatus={sheetStatus}
                        onPredownload={predownload} predownloading={predownloading}
                        onSendToCvat={setCvatOf} cvatRuns={cvatRuns} />
+      </>)}
 
       {metadataOf && (
         <MetadataUpdate experiment={metadataOf} onWritten={() => fetchData()}

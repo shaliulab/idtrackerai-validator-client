@@ -248,6 +248,18 @@ input[type="checkbox"] { accent-color: var(--accent); }
 }
 .ov { display: flex; flex-direction: column; gap: 12px; }
 .ov-loading { padding: 24px; color: var(--subtext); }
+/* the table's place while /api/overview loads (OverviewTab LoadingStatus); the toolbar above already works */
+.ov-load { padding: 16px 18px; }
+.ov-load-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 1.05em; }
+.ov-load-line .fa { color: var(--accent); }
+.ov-load-time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.ov-load-phase { color: var(--subtext); font-variant-numeric: tabular-nums; }
+.ov-load-slow { color: #d97706; font-weight: 600; }
+.ov-load-note { margin-top: 6px; color: var(--subtext); font-size: 0.9em; }
+.ov-load-error .fa { color: var(--danger); }
+.ov-load-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--subtext);
+  font-size: 0.9em; font-variant-numeric: tabular-nums; }
+.ov-load-inline .fa { color: var(--accent); }
 .ov-controls { padding: 8px 12px; gap: 8px 18px; }
 .ov-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 12px;
   background: var(--accent-soft); border: 1px solid var(--accent); border-left-width: 4px; }

@@ -1453,6 +1453,15 @@ export default function HelpTab() {
               in the background, and reloads the dashboard. Progress shows in the console.
             </li>
             <li>
+              <b>While the dashboard loads.</b> Reading every database can take minutes on a busy server.
+              The toolbar is there as soon as the tab opens: <i>Download metadata sheets</i> and{' '}
+              <i>Rebuild index</i> work at once (their jobs do not wait for the dashboard), while the
+              search, <i>Count</i>, <i>Add chart</i>, <i>Reset charts</i> and <i>CSV</i> stay grayed out until
+              it arrives (hover: why). In the dashboard's place: <i>Loading metadata… 12 s</i>, how many
+              databases are read, and, after 10 s, <i>slow: server busy (load L on N cores)</i> when the
+              server's load average is above its number of cores.
+            </li>
+            <li>
               <b>Fixing metadata.</b> After correcting a sheet (e.g. a light cycle written in the wrong
               column), click <i className="fa fa-cloud-download" /> next to the experiment (experiments
               table or light cycle list). It downloads that experiment's rows from the sheets
