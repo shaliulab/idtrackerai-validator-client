@@ -1623,4 +1623,5 @@ button[data-action=next-uncertain] { white-space: nowrap; }
   .ds-target { border-right: 0; padding-right: 0; width: 100%; display: flex; justify-content: center; }
   .ds-cand { flex: 1 1 140px; }
 }
+.bx-frag-batch.resolved { color: var(--subtext); border-style: dashed; }
 .bx-frag-batch .icon-btn { padding: 0 4px; min-height: 0; min-width: 0; height: auto; line-height: 1.3; }

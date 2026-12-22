@@ -21,6 +21,7 @@ import PreDownload from './PreDownload';
 import { Pack, isContinuity } from './annotatePack';
 import AcceptEasy from './AcceptEasy';
 import { SolverBar, DecisionsQueue, SOLVER_TIP } from './FragmentSolver';
+import { isResolvedBatch, batchTitle } from './fragmentBatches';
 import LabelCheck from './LabelCheck';
 import ConflictVideo from './ConflictVideo';
 import { noteLabel, sessionLabel } from './carryLabels';
@@ -1143,20 +1144,27 @@ function LastingSwaps({ state, current, go, zt0, onSearch, starting, onOpenRevie
   );
 }
 
-// the last batches of fragment labels (swap completion, solver, decisions) with their undo
+// the last batches of fragment labels (swap completion, solver, decisions) with their undo. A batch whose labels no
+// longer count (withdrawn / replaced by a later batch, overridden by boxes a person saved, or one that only withdraws
+// earlier labels: the server's `status` 'resolved', `why`) is shown greyed with ✓, not as an open warning
 function FragmentBatches({ batches, onUndo }) {
   const live = (batches || []).filter((b) => !b.undone);
   if (!live.length) return null;
+  const resolved = live.filter(isResolvedBatch).length;
   return (
-    <div className="bx-frag-batches" data-fragment-batches={live.length}>
-      <span className="qc-muted" title="Labels given to whole idtrackerai fragments without a box. A box you save always wins over them">Fragment labels:</span>
-      {live.map((b) => (
-        <span key={b.id} className="bx-frag-batch" data-fragment-batch={b.id} data-kind={b.kind}
-              title={`${b.note || b.kind} · ${new Date(b.t * 1000).toLocaleString()} · ${b.author}`}>
-          {AUTO_MARK[b.kind] || '•'} {b.kind} {b.n} (chunk{b.chunks.length === 1 ? '' : 's'} {b.chunks.length > 3 ? `${b.chunks[0]}…${b.chunks[b.chunks.length - 1]}` : b.chunks.join(', ')})
-          <button className="icon-btn" onClick={() => onUndo(b)} data-action="fragment-batch-undo" title={`Undo batch ${b.id}`}>↶</button>
-        </span>
-      ))}
+    <div className="bx-frag-batches" data-fragment-batches={live.length} data-fragment-batches-resolved={resolved}>
+      <span className="qc-muted" title="Labels given to whole idtrackerai fragments without a box. A box you save always wins over them. Greyed ✓: no longer in force (resolved)">Fragment labels:</span>
+      {live.map((b) => {
+        const done = isResolvedBatch(b);
+        const chunks = `chunk${b.chunks.length === 1 ? '' : 's'} ${b.chunks.length > 3 ? `${b.chunks[0]}…${b.chunks[b.chunks.length - 1]}` : b.chunks.join(', ')}`;
+        return (
+          <span key={b.id} className={`bx-frag-batch${done ? ' resolved' : ''}`} data-fragment-batch={b.id} data-kind={b.kind}
+                data-status={b.status || 'in_force'} title={batchTitle(b)}>
+            {done ? '✓' : (AUTO_MARK[b.kind] || '•')} {b.kind} {b.n} ({chunks}){done ? ' resolved' : ''}
+            <button className="icon-btn" onClick={() => onUndo(b)} data-action="fragment-batch-undo" title={`Undo batch ${b.id}`}>↶</button>
+          </span>
+        );
+      })}
     </div>
   );
 }

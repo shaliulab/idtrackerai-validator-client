@@ -1017,7 +1017,7 @@ export default function HelpTab() {
             (how much worse the next best answer is). It never overrules idtrackerai: where idtrackerai disagrees it asks.
             <b>Decisions (N)</b> shows those questions one at a time: the fragment where it starts and each candidate fly where
             it was last seen; a click (or 1–3) gives it that fly (<b>✓ decision</b>, above solver and swap labels), S skips,
-            Open frame opens it in the editor. The <b>Fragment labels</b> line lists the batches; ↶ undoes one. Scenes in which
+            Open frame opens it in the editor. The <b>Fragment labels</b> line lists the batches; ↶ undoes one. A batch whose labels no longer count (withdrawn or replaced by a later batch, or overridden by boxes you saved on the fragment) is greyed with ✓ and “resolved”; its tooltip says why. Scenes in which
             no fragment starts or ends (≡) count as done: nothing in them can change a fly's name.
           </p>
           <p>
