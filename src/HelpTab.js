@@ -994,7 +994,7 @@ export default function HelpTab() {
           </p>
           <p>
             <b>Prepare scenes</b> card (under the frame and its boxes, ▸ / ▾ folds it): every experiment of more than one animal
-            that has no scenes yet, newest first, each with its own <b>Prepare scenes</b> button, so you can start them
+            that has no scenes yet and is not validated, newest first, each with its own <b>Prepare scenes</b> button, so you can start them
             without loading them. Only the button pressed is grayed while its experiment prepares; the row shows how far it is, or why it
             failed. A few prepare at the same time and the others wait their turn. An experiment leaves the list
             when its scenes are ready. <b>Find</b> and <b>Animals</b> narrow the list.

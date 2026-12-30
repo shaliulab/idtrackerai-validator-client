@@ -1,5 +1,5 @@
 // "Prepare scenes" card of the Annotate tab, under the annotate GUI: every experiment of more than one animal without
-// flyhostel/validation/scene_qc.csv (GET /api/annotate/unprepared), one button each. A button starts the same job as
+// flyhostel/validation/scene_qc.csv nor validated tables (GET /api/annotate/unprepared), one button each. A button starts the same job as
 // the toolbar's Prepare scenes (POST /api/annotate/prepare), of that experiment, without loading it. Each experiment has
 // its own job: only its own button is grayed. The list is read on its own (the tab does not wait for it), again every
 // POLL_MS while something prepares, so an experiment leaves it when its scenes are there.
@@ -73,7 +73,7 @@ export default function PrepareScenes({ active, currentExperiment, jobs, prepare
       <header className="card-header vq-header" onClick={() => setOpen((o) => !o)}>
         <span>{open ? '▾' : '▸'} Prepare scenes</span>
         <span className="ov-count">
-          {data ? `${items.length} of ${data.groups} group experiments without scenes` : error ? '' : 'Looking for experiments without scenes…'}
+          {data ? `${items.length} of ${data.groups} group experiments to prepare` : error ? '' : 'Looking for experiments without scenes…'}
           {preparing.length ? ` · ${preparing.length} preparing` : ''}
         </span>
         <span className="spacer" />
@@ -95,7 +95,7 @@ export default function PrepareScenes({ active, currentExperiment, jobs, prepare
               </select>
             </label>
             <span className="qc-muted">
-              Experiments of more than one animal whose scenes to check were never made. Several can prepare at once
+              Experiments of more than one animal, not validated yet, whose scenes to check were never made. Several can prepare at once
               {data ? ` (${data.max_running} at a time, the others wait their turn)` : ''}.
             </span>
           </div>
@@ -144,7 +144,7 @@ export default function PrepareScenes({ active, currentExperiment, jobs, prepare
                   );
                 })}
                 {data && !shown.length && (
-                  <tr><td colSpan={4} className="qc-muted">{items.length ? 'Nothing here with these filters.' : 'Every group experiment has its scenes.'}</td></tr>
+                  <tr><td colSpan={4} className="qc-muted">{items.length ? 'Nothing here with these filters.' : 'Every group experiment has its scenes or is validated.'}</td></tr>
                 )}
               </tbody>
             </table>
