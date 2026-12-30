@@ -1056,11 +1056,13 @@ export default function HelpTab() {
             are not changed. <b>↶ Undo idtrackerai</b> (or <b>Ctrl+Z</b> with nothing left to undo in the frame) takes it
             back: each frame not saved again since returns to what it was.
             The <b>Proposal</b> choice in the toolbar picks the tracker of the continuity proposal (kept in this browser):
-            <i>Continuity v1</i> keeps an undetected fly only at a notch; <i>Continuity v2</i> keeps every fly not detected
+            <i>Continuity v2</i>, with <b>Split merged flies</b> ticked, is the default. <i>Continuity v1</i> (the default
+            before) keeps an undetected fly only at a notch; <i>Continuity v2</i> keeps every fly not detected
             where it was last seen (two touching flies are often not segmented), pairs a fly that reappears further away,
             and follows idtrackerai's fragments through crossings. On the validated 12X experiments v2 needed 40 % fewer
-            edits. The header shows "continuity v2 proposal" for its frames.
-            <b> Split merged flies</b> (next to it, with Continuity v2 only; off unless you tick it, kept in this browser) is
+            edits. The header shows "continuity v2 proposal" for its frames. A browser where v1 was chosen, or splitting
+            turned off, keeps that choice: a ⚠ next to it says so, and <b>Use the default</b> goes back.
+            <b> Split merged flies</b> (next to it, with Continuity v2 only; on unless you untick it, kept in this browser) is
             for two touching flies detected as one blob. Without it, the proposal puts one fly on the whole blob and the other
             where it was last seen. With it, a blob much larger than the others ({'≥'} 1.6 times) next to where a fly was just
             lost is cut in two boxes, one per fly; both carry the yellow <b>!</b>. From frame to frame each fly gets the half that keeps

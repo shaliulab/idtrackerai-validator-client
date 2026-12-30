@@ -20,6 +20,7 @@ import ValidationQueue from './ValidationQueue';
 import PreDownload from './PreDownload';
 import PrepareScenes from './PrepareScenes';
 import { Pack, isContinuity } from './annotatePack';
+import { CONTINUITY_DEFAULT, SPLIT_DEFAULT, proposalMode, proposalNote } from './proposalChoice';
 import AcceptEasy from './AcceptEasy';
 import { SolverBar, DecisionsQueue, SOLVER_TIP } from './FragmentSolver';
 import { isResolvedBatch, batchTitle } from './fragmentBatches';
@@ -1356,13 +1357,14 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const [easyChoice, setEasyChoice] = useState(() => { try { const v = localStorage.getItem('fh-annotate-easy-method'); return v === 'rules' || v === 'learned' ? v : null; } catch { return null; } });
   useEffect(() => { try { if (contChoice) localStorage.setItem('fh-annotate-continuity', String(contChoice)); else localStorage.removeItem('fh-annotate-continuity'); } catch { /* ignore */ } }, [contChoice]);
   useEffect(() => { try { if (easyChoice) localStorage.setItem('fh-annotate-easy-method', easyChoice); else localStorage.removeItem('fh-annotate-easy-method'); } catch { /* ignore */ } }, [easyChoice]);
-  const [contDefault, setContDefault] = useState(1);
-  const cont = contChoice || contDefault;           // continuity version in use
+  const [contDefault, setContDefault] = useState(CONTINUITY_DEFAULT);
   // merged flies split in two boxes (continuity v2 only): true / false, null = the server's default
   const [splitPick, setSplitPick] = useState(() => { try { const v = localStorage.getItem('fh-annotate-split'); return v === '1' ? true : v === '0' ? false : null; } catch { return null; } });
   useEffect(() => { try { if (splitPick != null) localStorage.setItem('fh-annotate-split', splitPick ? '1' : '0'); else localStorage.removeItem('fh-annotate-split'); } catch { /* ignore */ } }, [splitPick]);
-  const [splitDefault, setSplitDefault] = useState(false);
-  const split = cont === 2 && (splitPick ?? splitDefault);
+  const [splitDefault, setSplitDefault] = useState(SPLIT_DEFAULT);
+  const mode = { choice: contChoice, pick: splitPick, contDefault, splitDefault };
+  const { cont, split } = proposalMode(mode);       // continuity version and split in use
+  const modeNote = proposalNote(mode);              // this browser's choice is older than the default
   // what every request for proposals carries: the same proposals for the frames opened, the pre-download, Accept easy
   const skippedEl = useRef(null);
   useEffect(() => { if (skippedNote) skippedEl.current?.scrollIntoView({ block: 'center' }); }, [skippedNote]);   // phones: the button is below the frame
@@ -3392,10 +3394,19 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
           </select>
         </label>
         <label className="field" data-annotate-option="split"
-               title={`Continuity v2 only (kept in this browser). Two touching flies are often detected as one blob: with this on, the proposal cuts that blob in two boxes, one per fly, instead of one box on the blob and one where the other fly was last seen. Both boxes are marked "!" (on validated 12X: half the edits of v2). Also used by the easy scenes, Accept easy and Pre-download. The server's default is ${splitDefault ? 'on' : 'off'}`}>
+               title={`Continuity v2 only (kept in this browser). Two touching flies are often detected as one blob: with this on (the default), the proposal cuts that blob in two boxes, one per fly, instead of one box on the blob and one where the other fly was last seen. Both boxes are marked "!" (on validated 12X: half the edits of v2). Also used by the easy scenes, Accept easy and Pre-download. The server's default is ${splitDefault ? 'on' : 'off'}`}>
           <input type="checkbox" checked={split} disabled={cont !== 2} onChange={(e) => setSplitPick(e.target.checked)} />
           Split merged flies
         </label>
+        {modeNote && info && !info.bundle && (
+          <span className="field bx-mode-note" data-annotate-mode-note={cont}>
+            ⚠ {modeNote}
+            <button onClick={() => { setContChoice(null); setSplitPick(null); }} data-action="annotate-default-proposals"
+                    title={`Use the default proposals: Continuity v${contDefault}${splitDefault && contDefault === 2 ? ' with merged flies split' : ''}. Frames already saved stay as they are`}>
+              Use the default
+            </button>
+          </span>
+        )}
         <label className="field" data-annotate-option="easy"
                title={`How the easy scenes (◆) are found (kept in this browser). Rules: the continuity proposal agrees with idtrackerai everywhere and only flies at a notch are missing. Learned: a model trained on the validated experiments scores each scene (on held-out 12X: ${split ? '70 % of scenes at 99.6 % identity precision with split merged flies' : '68 % of scenes at 99 % identity precision'}). ${learnedAvailable ? '' : `No learned model ${split ? 'for split merged flies ' : ''}on this server yet (scripts/train_scene_scorer.py${split ? ' --split' : ''}). `}The server's default is ${info?.options?.easy_default || 'rules'}`}>
           Easy
