@@ -25,6 +25,7 @@ import AcceptEasy from './AcceptEasy';
 import { SolverBar, DecisionsQueue, SOLVER_TIP } from './FragmentSolver';
 import { isResolvedBatch, batchTitle } from './fragmentBatches';
 import LabelCheck from './LabelCheck';
+import { StaleBoxes, StaleBoxesLine, useStaleBoxes } from './StaleBoxes';
 import ConflictVideo from './ConflictVideo';
 import { noteLabel, sessionLabel } from './carryLabels';
 import { TEMP_K, tempSceneOf, stepInside } from './tempScene';
@@ -1392,7 +1393,11 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const [conflictVideo, setConflictVideo] = useState(false);     // Video of doubtful scenes (ConflictVideo.js)
   const conflictVideoOpen = useRef(false);
   conflictVideoOpen.current = conflictVideo;
-  useEffect(() => { setLabelCheck(null); setConflictVideo(false); }, [currentExperiment]);
+  const [staleOpen, setStaleOpen] = useState(false);             // Boxes left behind by their flies (StaleBoxes.js)
+  const staleOpenRef = useRef(false);
+  staleOpenRef.current = staleOpen;
+  const staleChecks = useRef(new Map());                         // what was checked there, kept while a frame is opened here
+  useEffect(() => { setLabelCheck(null); setConflictVideo(false); setStaleOpen(false); staleChecks.current.clear(); }, [currentExperiment]);
 
   const fetchInfo = useCallback(() => {
     setLoading(true);
@@ -1444,6 +1449,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   // scenes in which no idtrackerai fragment starts or ends (server's fragment_labels.quiet_scene): done without a person
   const quietScenes = info?.quiet || null;
   const nAnimals = info?.n_animals || 0;
+  const leftBehind = useStaleBoxes({ active, experiment: currentExperiment, info, pending });
 
   // every frame of the scenes, in order: what ← → walk through
   const scenes = useMemo(() => (info?.scenes || []).map((s, k) => {
@@ -2947,6 +2953,12 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       setPending((n) => n - 1);
     }
   }, [currentExperiment, chunkOf, forget, dropOutdated, say, fetchInfo]);
+  // a repair of boxes left behind written or undone (StaleBoxes.js): its frames are read again, and the others of the chunk
+  const staleChanged = useCallback(async ({ frames }) => {
+    for (const f of frames) { leftBoxes.current.delete(f); trackOut.current.delete(f); forget(f); }
+    for (const c of new Set(frames.map(chunkOf))) dropOutdated(c, null, new Set())();
+    await fetchInfo();
+  }, [chunkOf, forget, dropOutdated, fetchInfo]);
   trackingBatchRef.current = trackingBatch;
   undoTrackingRef.current = () => undoTracking(trackingBatch);
   // labels of whole fragments (swap completion, solver, decisions): a batch undone stops counting
@@ -3019,7 +3031,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   useEffect(() => {
     if (!active) return undefined;
     const onKey = (e) => {
-      if (acceptOpenRef.current || decisionsOpenRef.current || labelCheckOpen.current || conflictVideoOpen.current) return;    // a dialog has the keyboard
+      if (acceptOpenRef.current || decisionsOpenRef.current || labelCheckOpen.current || conflictVideoOpen.current || staleOpenRef.current) return;    // a dialog has the keyboard
       const t = e.target;
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName)) {
         // a ticked checkbox or a number box (N frames, ZT…) keeps the keyboard: letters are still the tab's
@@ -3497,6 +3509,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
           </header>
           <SceneCoverage cov={info?.coverage} zt0={zt0} chunksize={info?.chunksize} />
           <FragmentBatches batches={info?.fragment_batches} onUndo={undoFragmentBatch} />
+          <StaleBoxesLine stale={leftBehind} onOpen={() => setStaleOpen(true)} />
           {info && info.n_animals > 1 && !info.bundle && (
             <div className="ds-row">
               <label className="ds-toggle" title={SOLVER_TIP}>
@@ -3949,6 +3962,12 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         <ConflictVideo experiment={currentExperiment} zt0={zt0} unsaved={Boolean(dirty) || edits.current.size > 0} settle={() => queue.current}
                        onOpenFrame={(fn) => go(fn, scenes.find((x) => fn >= x.start && fn < x.start + x.length)?.k)}
                        onClose={() => setConflictVideo(false)} />
+      )}
+      {staleOpen && (
+        <StaleBoxes experiment={currentExperiment} stale={leftBehind} zt0={zt0} nAnimals={nAnimals} labelColor={labelColor} checks={staleChecks}
+                    unsavedIn={(a, b) => (Boolean(dirty) && current >= a && current <= b) || [...edits.current.keys()].some((fn) => fn >= a && fn <= b)}
+                    settle={() => queue.current} onChanged={staleChanged} onClose={() => setStaleOpen(false)}
+                    onOpenFrame={(fn) => { setStaleOpen(false); go(fn, scenes.find((x) => fn >= x.start && fn < x.start + x.length)?.k); }} />
       )}
       {decisionsOpen && (
         <DecisionsQueue experiment={currentExperiment} onClose={() => setDecisionsOpen(false)}

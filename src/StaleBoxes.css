@@ -1,0 +1,60 @@
+/* StaleBoxes.js: boxes left behind by their flies, the line above the scene list and the dialog that repairs them */
+.sb-line { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; padding: 4px 10px; font-size: 12px; border-bottom: 1px solid var(--border); }
+.sb-line.sb-warn { background: color-mix(in srgb, #f97316 14%, transparent); }
+.sb-line button { padding: 1px 8px; min-height: 24px; font-size: 12px; }
+.sb-dialog { width: min(1180px, 96vw); max-height: 94vh; display: flex; flex-direction: column; margin: 0; }
+.sb-dialog > .card-header { flex-wrap: nowrap; }
+.sb-body { flex: 1 1 auto; min-height: 0; display: flex; gap: 12px; padding: 10px 14px; overflow: auto; }
+.sb-list { flex: 0 0 210px; display: flex; flex-direction: column; gap: 4px; overflow: auto; }
+.sb-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; white-space: normal; padding: 6px 8px; font-variant-numeric: tabular-nums; }
+.sb-list button span { font-size: 12px; color: var(--subtext); }
+.sb-list button.on { outline: 2px solid var(--accent); outline-offset: -1px; }
+.sb-detail { flex: 1 1 auto; min-width: 0; }
+.sb-what { margin: 0 0 8px; }
+.sb-ends { display: flex; gap: 14px; flex-wrap: wrap; }
+.sb-end { flex: 1 1 320px; min-width: 0; max-width: 460px; display: flex; flex-direction: column; gap: 6px; }
+.sb-end-head { display: flex; flex-direction: column; font-size: 13px; }
+.sb-end-head .qc-muted { font-size: 12px; min-height: 2.6em; }
+.sb-view { position: relative; min-height: 60px; }
+.sb-view canvas { display: block; width: 100%; height: auto; border-radius: 4px; background: var(--bg); }
+.sb-loading { position: absolute; left: 8px; top: 8px; font-size: 12px; }
+.sb-names { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; font-size: 13px; }
+.sb-name { display: inline-flex; align-items: center; gap: 5px; }
+.sb-name i { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--border-strong); }
+.sb-check { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 6px 10px; cursor: pointer; }
+.sb-check.on { border-color: var(--accent); background: var(--accent-soft); }
+.sb-actions { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin-top: 10px; }
+.sb-actions > span { flex: 1 1 260px; font-size: 13px; }
+.sb-differ { color: var(--danger); font-weight: 600; }
+.sb-preview-head { display: flex; gap: 2px 12px; flex-wrap: wrap; align-items: baseline; margin-bottom: 6px; }
+.sb-preview-head .qc-muted { font-size: 12px; }
+.sb-preview-body { display: flex; gap: 12px; align-items: flex-start; }
+.sb-main { flex: 0 1 560px; min-width: 0; }
+.sb-slider { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sb-slider input { flex: 1 1 140px; min-width: 100px; }
+.sb-thumbs { flex: 0 0 160px; display: flex; flex-direction: column; gap: 6px; }
+.sb-thumbs button { padding: 3px; font-size: 12px; }
+.sb-thumbs button.on { outline: 2px solid var(--accent); }
+.sb-kept { margin-top: 8px; font-size: 12px; }
+.sb-kept > div { max-height: none; color: var(--subtext); }
+.sb-kept[open] { max-height: 140px; overflow: auto; }
+.sb-batches { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 8px; font-size: 12px; }
+.sb-batches > div { padding: 2px 0; }
+.sb-batches button { padding: 1px 8px; min-height: 24px; font-size: 12px; margin-left: 6px; }
+
+@media (max-width: 760px) {
+  .sb-dialog { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; }
+  .sb-body { flex-direction: column; }
+  .sb-list { flex: none; flex-direction: row; overflow-x: auto; }
+  .sb-list button { flex: 0 0 auto; }
+  .sb-end { flex-basis: 100%; }
+  .sb-end-head .qc-muted { min-height: 0; }
+  .sb-preview-body { flex-direction: column; }
+  .sb-main { flex: none; width: 100%; }
+  .sb-thumbs { flex: none; flex-direction: row; width: 100%; }
+  .sb-thumbs button { flex: 1 1 0; min-width: 0; }
+}
+@media (pointer: coarse) {
+  .sb-line button, .sb-batches button { min-height: 40px; }
+  .sb-check { min-height: 44px; }
+}

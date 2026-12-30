@@ -1028,6 +1028,21 @@ export default function HelpTab() {
             no fragment starts or ends (≡) count as done: nothing in them can change a fly's name.
           </p>
           <p>
+            <b>Boxes left behind.</b> When boxes are copied into many frames and a fly walks off meanwhile, its box stays where
+            it was, empty, while the tracker has the fly elsewhere without a name. The orange line above the scenes says in how
+            many saved frames that is so; <b>Repair…</b> lists the stretches (5 frames or more). For each: look at the frame
+            before and the frame after it, tick <b>I checked frame …</b> under both when each name is on the right fly (where
+            no complete frame was saved at one side, the names there are followed from the other one or guessed, and can be
+            changed in the list), then <b>Preview the repair</b> shows every frame that would change: dashed where the box was
+            left, thick where it goes (slider, ← →, ▶ Play). Nothing is saved before <b>Accept</b>; <b>Do not change
+            anything</b> leaves it all as it was. When the two frames give different names nothing is repaired: one of them is
+            wrong, or the flies swapped in between (<b>Open in editor</b> takes you there; what you ticked is kept). A stretch
+            ends where the fly cannot be followed safely: another fly close by, two flies in one blob, a jump, a new
+            idtrackerai fragment, one of your tags. Only the boxes left behind move: a box on another fly or one you drew in
+            that frame only stays as you saved it, and the preview says so. <b>↶ Undo</b> under <b>Repairs</b> puts the whole
+            stretch back in one step (frames you saved again since are kept).
+          </p>
+          <p>
             <b>Accept easy…</b> (next to the ◆ count) saves the proposals of easy scenes in one go, after you review them: the
             list shows each easy scene not saved yet with a thumbnail, its ZT, the frames it would save and why it is easy
             (its score with <i>Learned</i>; <i>score ≥</i> ticks only those above a value). All are ticked; untick any you want
