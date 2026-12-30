@@ -29,6 +29,7 @@ import ConflictVideo from './ConflictVideo';
 import { noteLabel, sessionLabel } from './carryLabels';
 import { TEMP_K, tempSceneOf, stepInside } from './tempScene';
 import { trackingPlan, trackingConfirm } from './trackingToEnd';
+import { forwardPlan, forwardWhere, FORWARD_MAX } from './copyForward';
 
 const unwrap = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 const errorOf = (err) => err.response?.data?.error || (err.code === 'ERR_NETWORK' ? 'the server could not be reached'
@@ -365,8 +366,7 @@ function Updating({ text }) {
   useEffect(() => { const t0 = Date.now(); const id = setInterval(() => setS(Math.round((Date.now() - t0) / 1000)), 1000); return () => clearInterval(id); }, []);
   return <div className="bx-updating" role="status">{text}{s >= 5 ? ` the server has not answered yet (${s} s)` : ''}</div>;
 }
-const FORWARD_MAX = 500;
-const BOX_AREA_PAD = 20;      // px around a box P / C use when the pointer is on a box outside every region      // frames "Copy region forward" writes at most
+const BOX_AREA_PAD = 20;      // px around a box P / C use when the pointer is on a box outside every region
 const PROPAGATE_MAX = 1000;   // frames a label change is carried forward at most (within its scene)
 // Where to look in a frame: boxes and spots that may hide an identity problem, grouped into regions
 // [{x0, y0, x1, y1, reasons, swap}] (possible swaps of split flies first, then most reasons first)
@@ -2585,7 +2585,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     say(r.cleared.length ? 'warning' : 'info', `Frame ${fn}: ${r.added} box${r.added === 1 ? '' : 'es'} of frame ${fn - 1} copied into ${area.name} (${r.replaced} replaced)${r.cleared.length ? `; ${r.cleared.join(', ')} taken off a box outside the region` : ''}`);
   }, [current, ready, areaAt, boxes, boxesOfFrame, commit, say]);
   // C: this frame's boxes inside the region under the pointer go into the same rectangle of the next `forwardN`
-  // frames (as edits not saved yet, shown when each frame opens and written when it is left or by Save all)
+  // frames, up to the end of the scene (copyForward.js), as edits not saved yet, shown when each frame opens and
+  // written when it is left or by Save all
   const [forwardN, setForwardN] = useState(() => { try { const v = Number(localStorage.getItem('fh-annotate-forward-n')); return v >= 1 ? v : 10; } catch { return 10; } });
   useEffect(() => { try { localStorage.setItem('fh-annotate-forward-n', String(forwardN)); } catch { /* ignore */ } }, [forwardN]);
   const copyRegionForward = useCallback(async (p) => {
@@ -2595,13 +2596,15 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     const area = areaAt(p);
     if (!area) { say('info', 'Copy region forward: the pointer is not on a dashed region or a box, nothing copied'); return; }
     const region = area.rect;
-    const n = Math.max(1, Math.min(FORWARD_MAX, Math.round(forwardN) || 1));
+    const place = placeOf(fn);
+    const plan = forwardPlan(fn, place, forwardN);
+    if (!plan.frames) { say('info', `Copy region forward: frame ${fn} is the last one of the ${place.temp ? 'Check labels scene' : 'scene'}, nothing copied (it stops at the end of the scene)`); return; }
     const source = boxes;
-    say('info', `Frame ${fn}: copying ${area.name} into frames ${fn + 1}–${fn + n}…`);
+    say('info', `Frame ${fn}: copying ${area.name} into frames ${plan.first}–${plan.last}…`);
     let done = 0;
     let replaced = 0;
     const cleared = [];
-    for (let k = fn + 1; k <= fn + n; k += 1) {
+    for (let k = plan.first; k <= plan.last; k += 1) {
       let target;
       try { target = await boxesOfFrame(k); } catch (err) { say('error', `Frame ${k}: ${errorOf(err)}`); break; }
       const r = replaceInRegion(target, source, region);
@@ -2615,8 +2618,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     setEditsVersion((v) => v + 1);
     if (!done) return;
     const added = source.filter((b) => inside(region, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2)).length;
-    say(cleared.length ? 'warning' : 'info', `Frame ${fn}: ${added} box${added === 1 ? '' : 'es'} of ${area.name} copied into frames ${fn + 1}–${fn + done} (${replaced} replaced; not saved until each frame is left or Save all)${cleared.length ? `; taken off a box outside the region in frame ${cleared.join(', ')}` : ''}`);
-  }, [current, ready, areaAt, boxes, forwardN, boxesOfFrame, say]);
+    say(cleared.length ? 'warning' : 'info', `Frame ${fn}: ${added} box${added === 1 ? '' : 'es'} of ${area.name} copied into frames ${fn + 1}–${fn + done}${done === plan.frames ? forwardWhere(plan, place || {}) : ''} (${replaced} replaced; not saved until each frame is left or Save all)${cleared.length ? `; taken off a box outside the region in frame ${cleared.join(', ')}` : ''}`);
+  }, [current, ready, areaAt, boxes, forwardN, boxesOfFrame, say, placeOf]);
 
   const stepFlag = useCallback((d) => {
     const list = todoFlags.filter((f) => f !== current);
@@ -3801,7 +3804,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
                 <button onClick={() => act('copyAll', 'button')} title="All the boxes of the frame just before this one, as you left it (Shift+P)">Copy previous (Shift+P)</button>
                 <button onMouseDown={(e) => e.preventDefault()} onClick={() => act('copyRegion', 'button')}
                         title="Only inside the dashed region the pointer was last on (or, outside the regions, around the box under it): the boxes there become those of the frame before (P with the pointer there; nothing happens elsewhere)">Copy previous in region (P)</button>
-                <span className="bx-forward" title="This frame's boxes inside the dashed region under the pointer (or, outside the regions, the box under it with a small margin) replace those in the same rectangle of the next N frames (C with the pointer there; the button uses where the pointer was last on the frame). Written when each frame is left, or by Save all">
+                <span className="bx-forward" title="This frame's boxes inside the dashed region under the pointer (or, outside the regions, the box under it with a small margin) replace those in the same rectangle of the next N frames, up to the end of the scene (C with the pointer there; the button uses where the pointer was last on the frame). Written when each frame is left, or by Save all">
                   <button onMouseDown={(e) => e.preventDefault()} onClick={() => act('copyForward', 'button')}>Copy region forward (C)</button>
                   <input type="number" min={1} max={FORWARD_MAX} value={forwardN} style={{ width: 56 }}
                          onChange={(e) => setForwardN(Math.max(1, Math.min(FORWARD_MAX, Number(e.target.value) || 1)))} />
