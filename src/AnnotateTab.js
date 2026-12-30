@@ -18,6 +18,7 @@ import { useConsole } from './MessageConsole';
 import { setAnnotateState } from './loadGuard';
 import ValidationQueue from './ValidationQueue';
 import PreDownload from './PreDownload';
+import PrepareScenes from './PrepareScenes';
 import { Pack, isContinuity } from './annotatePack';
 import AcceptEasy from './AcceptEasy';
 import { SolverBar, DecisionsQueue, SOLVER_TIP } from './FragmentSolver';
@@ -1300,9 +1301,10 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   // ZT0 (hour of the folder names' clock, UTC): 12 unless changed here
   const [zt0, setZt0] = useState(() => { try { const v = localStorage.getItem('fh-annotate-zt0'); return v != null && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : 12; } catch { return 12; } });
   useEffect(() => { try { localStorage.setItem('fh-annotate-zt0', String(zt0)); } catch { /* ignore */ } }, [zt0]);          // full screen: only the frame, its navigation and the labels
-  const [queueEl, setQueueEl] = useState(null);     // the validation queue card above the scenes
-  const queueSize = useElementSize(queueEl);
-  const fillHeight = useFillHeight(rootEl, [active, info, full]);
+  const [toolbarEl, setToolbarEl] = useState(null);
+  const [mainEl, setMainEl] = useState(null);
+  const { height: toolbarHeight } = useElementSize(toolbarEl);     // its rows wrap: measured again then
+  const fillHeight = useFillHeight(mainEl, [active, info, full, toolbarHeight]);
   const stage = useElementSize(stageEl);
   const queue = useRef(Promise.resolve());
   const undo = useRef([]);
@@ -2795,40 +2797,41 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   // scene_qc.csv made here: make-identogram + auto-annotate-qc (the validation pipeline's first steps) as a job.
   // Per experiment, as the integration: {experiment: job} started here; the server runs one per experiment and any
   // number of experiments at once, so another experiment's job never grays the button out
+  // {experiment (flat): job}, from the toolbar's button (the loaded experiment) or the Prepare scenes card (any)
   const [preparingJobs, setPreparingJobs] = useState({});
-  const prepare = useCallback(() => {
-    const experiment = currentExperiment;
-    const again = info?.source?.kind === 'scene_qc';
-    if (again && !window.confirm('Make scene_qc.csv again? The scenes listed can change; boxes you saved are kept.')) return;
-    const done = () => setPreparingJobs((old) => {
-      if (!(experiment in old)) return old;
-      const { [experiment]: _, ...rest } = old;
-      return rest;
-    });
+  const [prepared, setPrepared] = useState(0);      // bumped when one ends: the cards read their lists again
+  const startPrepare = useCallback((experiment, body) => {
+    const name = flatName(experiment);
     const follow = (job) => {
-      setPreparingJobs((old) => ({ ...old, [experiment]: job }));
-      return trackJob(job).then((ended) => {
-        done();
+      setPreparingJobs((old) => ({ ...old, [name]: job }));
+      trackJob(job).then((ended) => {
+        setPreparingJobs(({ [name]: _, ...rest }) => rest);
+        setPrepared((n) => n + 1);
         if (!ended) return;
         const steps = ended.result?.steps || [];
-        if (ended.status === 'done') log('success', `Scenes of ${flatName(experiment)} prepared: ${ended.result?.scenes ?? '?'} scenes to check`);
+        if (ended.status === 'done') log('success', `Scenes of ${name} prepared: ${ended.result?.scenes ?? '?'} scenes to check`);
         else {
           const failed = steps.find((st) => st.exit_code !== 0);
           if (failed) log('error', `${failed.command}\n${failed.tail.slice(-15).join('\n')}`);
         }
-        fetchInfo();
+        if (flatName(fetchedFor.current) === name) fetchInfo();     // the experiment shown (another may be by now)
       });
     };
-    api.post('/api/annotate/prepare', { experiment, force: again })
+    return api.post('/api/annotate/prepare', { experiment, ...body })
       .then((r) => follow(unwrap(r.data)))
       .catch((err) => {
         // already running (e.g. started before a reload): follow that job
         const running = err.response?.status === 409 && err.response.data?.job;
-        if (running) { log('info', `The scenes of ${flatName(experiment)} are being prepared already`); follow(running); return; }
-        done();
-        log('error', `Prepare scenes: ${errorOf(err)}`);
+        if (running) { log('info', `The scenes of ${name} are being prepared already`); follow(running); return; }
+        log('error', `Prepare scenes of ${name}: ${errorOf(err)}`);
       });
-  }, [info, currentExperiment, trackJob, log, fetchInfo]);
+  }, [trackJob, log, fetchInfo]);
+  const prepare = useCallback(() => {
+    const again = info?.source?.kind === 'scene_qc';
+    if (again && !window.confirm('Make scene_qc.csv again? The scenes listed can change; boxes you saved are kept.')) return;
+    startPrepare(currentExperiment, { force: again });
+  }, [info, currentExperiment, startPrepare]);
+  const prepareListed = useCallback((experiment) => startPrepare(experiment, { from_list: true }), [startPrepare]);
 
   const toggleFull = useCallback(() => {
     if (full) {
@@ -3229,13 +3232,17 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
   const integrationsElsewhere = (infoIsCurrent ? info.integrating_elsewhere || [] : [])
     .filter((e) => e.experiment !== currentExperiment && !endedElsewhere.has(e.job?.id));
   // Prepare scenes: the same per experiment (this one's job grays its button, other experiments' are only named)
-  const runningPrepare = preparingJobs[currentExperiment]
+  const preparingHere = preparingJobs[flatName(currentExperiment)];
+  const runningPrepare = preparingHere
     || (infoIsCurrent && info.preparing && !endedElsewhere.has(info.preparing.id) ? info.preparing : null) || null;
-  const preparesElsewhere = (infoIsCurrent ? info.preparing_elsewhere || [] : [])
-    .filter((e) => flatName(e.experiment) !== flatName(currentExperiment) && !endedElsewhere.has(e.job?.id));
+  const startedElsewhere = Object.entries(preparingJobs).filter(([name]) => name !== flatName(currentExperiment))
+    .map(([experiment, job]) => ({ experiment, job }));      // from this page, after the info was read
+  const preparesElsewhere = [...(infoIsCurrent ? info.preparing_elsewhere || [] : [])
+    .filter((e) => flatName(e.experiment) !== flatName(currentExperiment) && !endedElsewhere.has(e.job?.id)
+      && !startedElsewhere.some((o) => o.experiment === flatName(e.experiment))), ...startedElsewhere];
   const elsewhereIds = [...integrationsElsewhere, ...preparesElsewhere,
     // this experiment's Prepare started before the page was loaded (the console follows it): its end re-enables the button
-    ...(!preparingJobs[currentExperiment] && runningPrepare ? [{ job: runningPrepare }] : [])]
+    ...(!preparingHere && runningPrepare ? [{ job: runningPrepare }] : [])]
     .map((e) => e.job?.id).filter(Boolean).join(',');
   useEffect(() => {      // the note goes when those jobs end (the scenes answer is too big to ask again for that)
     if (!active || !elsewhereIds) return undefined;
@@ -3247,7 +3254,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     return () => clearInterval(timer);
   }, [active, elsewhereIds]);
   // this experiment's Prepare scenes the console follows (started before the page was loaded) ended: its scenes
-  const serverPrepareId = !preparingJobs[currentExperiment] && infoIsCurrent ? info.preparing?.id || null : null;
+  const serverPrepareId = !preparingHere && infoIsCurrent ? info.preparing?.id || null : null;
   useEffect(() => {
     if (serverPrepareId && endedElsewhere.has(serverPrepareId)) fetchInfo();
   }, [serverPrepareId, endedElsewhere, fetchInfo]);
@@ -3267,8 +3274,8 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
       .finally(() => fetchInfo());
   }, [log, fetchInfo, currentExperiment]);
 
-  // 60: the toolbar; the queue card's height and the 12 px gap under it
-  const mainHeight = full ? null : fillHeight ? Math.max(320, fillHeight - 60 - (queueEl ? queueSize.height + 12 : 0)) : 640;
+  // the annotate GUI fills the window under the toolbar; the cards come after it
+  const mainHeight = full ? null : fillHeight || 640;
   const stageW = Math.max(200, Math.floor(stage.width));
   const stageH = Math.max(200, Math.floor(stage.height));
   const doneFrames = info?.annotated?.length || 0;
@@ -3287,21 +3294,23 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
     return [range, far ? `${later.length - here.length} in ${far} later scene${far === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
   };
 
-  const queueCard = (
-    <div ref={setQueueEl}>
-      <ValidationQueue active={active} currentExperiment={currentExperiment} onOpenExperiment={onOpenExperiment} />
+  // under the annotate GUI: the experiments without scenes, the validation queue, the pre-download
+  const cards = (
+    <div className="bx-cards">
+      <PrepareScenes active={active} currentExperiment={currentExperiment} jobs={preparingJobs} prepared={prepared}
+                     onPrepare={prepareListed} onOpenExperiment={onOpenExperiment} />
+      <ValidationQueue active={active} currentExperiment={currentExperiment} refresh={prepared} onOpenExperiment={onOpenExperiment} />
       {currentExperiment && info && !info.bundle && info.source?.kind === 'scene_qc' && (
         <PreDownload pack={pack} version={packVersion} shownScenes={shownScenes} chunksize={info.chunksize}
                      currentChunk={current != null && info.chunksize ? Math.floor(current / info.chunksize) : null} log={log} />
       )}
     </div>
   );
-  if (!currentExperiment) return <div className="ov">{queueCard}<div className="card ov-controls toolbar">Load an experiment first, or open one of the queue.</div></div>;
+  if (!currentExperiment) return <div className="ov"><div className="card ov-controls toolbar">Load an experiment first, or open one of the queue.</div>{cards}</div>;
 
   return (
     <div className={`ov${full ? ' bx-full' : ''}`} ref={setRootEl}>
-      {!full && queueCard}
-      {!full && <div className="card ov-controls toolbar">
+      {!full && <div className="card ov-controls toolbar" ref={setToolbarEl}>
         <span className="ov-count">
           {info ? `${doneFrames.toLocaleString()} frames annotated · ${scenes.filter((s) => s.complete).length} / ${scenes.length} scenes done${scenes.some((s) => s.quiet != null && s.done < s.length) ? ` (${scenes.filter((s) => s.quiet != null && s.done < s.length).length} ≡ without you)` : ''}` : loading ? 'Reading…' : ''}
         </span>
@@ -3451,7 +3460,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
         </>)}
       </div>}
 
-      <div className="sl-main" style={mainHeight ? { height: mainHeight } : undefined}>
+      <div className="sl-main" ref={setMainEl} style={mainHeight ? { height: mainHeight } : undefined}>
         {!full && <section className="card sl-list">
           <header className="card-header">
             <span>Scenes to check</span>
@@ -3921,6 +3930,7 @@ export default function AnnotateTab({ active, currentExperiment, viewerFrame, on
           </div>}
         </section>
       </div>
+      {!full && cards}
       {conflictVideo && (
         <ConflictVideo experiment={currentExperiment} zt0={zt0} unsaved={Boolean(dirty) || edits.current.size > 0} settle={() => queue.current}
                        onOpenFrame={(fn) => go(fn, scenes.find((x) => fn >= x.start && fn < x.start + x.length)?.k)}

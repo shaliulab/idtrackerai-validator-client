@@ -1,4 +1,4 @@
-// "Validation queue" card at the top of the Annotate tab: analyzed experiments (a database in index.txt)
+// "Validation queue" card of the Annotate tab, under the annotate GUI: analyzed experiments (a database in index.txt)
 // without the validated tables (ROI_0_VAL, IDENTITY_VAL, CONCATENATION_VAL; server experiments.VALIDATED_TABLES),
 // with this person's progress (GET /api/annotate/queue, box_annotations.validation_queue):
 // in progress (frames saved by me, scenes left), to do, needs Prepare scenes, annotated (every scene saved:
@@ -86,7 +86,7 @@ function MetaPopover({ meta, item, x, y }) {
   );
 }
 
-export default function ValidationQueue({ active, currentExperiment, onOpenExperiment }) {
+export default function ValidationQueue({ active, currentExperiment, refresh = 0, onOpenExperiment }) {
   const { log, trackJob } = useConsole();
   const [publishing, setPublishing] = useState({});     // experiment -> true while its publish job runs
   const [open, setOpen] = useState(() => stored('fh-annotate-queue-open', true));
@@ -139,8 +139,9 @@ export default function ValidationQueue({ active, currentExperiment, onOpenExper
       setLoading(false);
     }
   }, [log]);
-  // read again when the tab is shown and when another experiment is loaded (its progress changed)
-  useEffect(() => { if (active) fetchQueue(); }, [active, currentExperiment, fetchQueue]);
+  // read again when the tab is shown and when another experiment is loaded (its progress changed),
+  // or when scenes were prepared (`refresh`)
+  useEffect(() => { if (active) fetchQueue(); }, [active, currentExperiment, refresh, fetchQueue]);
 
   const loaded = flat(currentExperiment);
   const items = useMemo(() => (data?.items || []).filter((it) => (

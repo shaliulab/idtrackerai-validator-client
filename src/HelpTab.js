@@ -993,7 +993,14 @@ export default function HelpTab() {
             too; the button names the others still preparing (<i>Also preparing</i>, a link opens one).
           </p>
           <p>
-            <b>Validation queue</b> (the card at the top, ▸ / ▾ folds it): the analyzed experiments (a database in
+            <b>Prepare scenes</b> card (under the frame and its boxes, ▸ / ▾ folds it): every experiment of more than one animal
+            that has no scenes yet, newest first, each with its own <b>Prepare scenes</b> button, so you can start them
+            without loading them. Only the button pressed is grayed while its experiment prepares; the row shows how far it is, or why it
+            failed. A few prepare at the same time and the others wait their turn. An experiment leaves the list
+            when its scenes are ready. <b>Find</b> and <b>Animals</b> narrow the list.
+          </p>
+          <p>
+            <b>Validation queue</b> (the card under Prepare scenes, ▸ / ▾ folds it): the analyzed experiments (a database in
             index.txt) without the validated tables (ROI_0_VAL, IDENTITY_VAL and CONCATENATION_VAL), with your progress:
             <b> In progress</b> (you saved frames of it, scenes are left; the one you worked on last first), <b>To do</b>
             (scenes ready, nothing saved by you; oldest first), <b>Needs Prepare scenes</b> (no scene_qc.csv yet; shown with

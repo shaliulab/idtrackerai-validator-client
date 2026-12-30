@@ -1425,8 +1425,15 @@ button[data-action=next-uncertain] { white-space: nowrap; }
 .bx-coverage-warn { color: var(--danger); margin-top: 2px; }
 .bx-unsaved { display: inline-flex; align-items: center; gap: 6px; color: #d97706; font-size: 12px; font-weight: 600; }
 
+/* Annotate tab: the cards under the annotate GUI; Prepare scenes (PrepareScenes.js) */
+.bx-cards { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ps-scroll { max-height: 320px; }
+.ps-running { display: flex; flex-direction: column; gap: 2px; font-size: 12px; max-height: 90px; overflow: auto; overflow-wrap: anywhere; }
+.ps-job { display: inline-flex; align-items: center; gap: 8px; }
+.ps-job progress { width: 110px; }
+@media (max-width: 760px) { .ps-scroll { max-height: 60vh; } }
+
 /* Annotate tab: Pre-download card (PreDownload.js) */
-.bx-pre { margin-top: 8px; }
 .bx-pre .card-header { gap: 10px; }
 .bx-pre-body { display: flex; flex-direction: column; gap: 6px; }
 .bx-pre-progress { display: flex; align-items: center; gap: 10px; }
