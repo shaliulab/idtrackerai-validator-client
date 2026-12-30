@@ -1044,6 +1044,8 @@ export default function HelpTab() {
             A frame not saved yet opens with the <b>continuity proposal</b>: one box around each tracked blob, its identity
             followed by position from the last frame saved before it in the chunk (else from the last frame before the
             scene where idtrackerai identified every fly), not idtrackerai's identity, which flips between close flies.
+            When a fly was detected twice on the same spot, the second detection is ignored, so that it does not take the
+            place of a fly that is missing.
             A fly no longer detected at a notch (the image is distorted there) keeps a box where it was last seen. Boxes
             whose identity differs from idtrackerai's, kept at a notch or with another fly almost as close carry a yellow
             <b>!</b>; flies lost elsewhere are listed above the labels (⚑). The header shows the frame it started from.
